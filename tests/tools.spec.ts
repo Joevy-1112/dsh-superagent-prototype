@@ -216,6 +216,19 @@ it('states each routing field\'s limit in its description, which the schema leav
   for (const [field, phrases] of Object.entries(limits)) for (const phrase of phrases) expect(fields[field]!.description, field).toContain(phrase)
 })
 
+it('keeps the optional worker model an accept names with its ticket, and leaves it unset when omitted', async () => {
+  const trigger = feishu('8', '@bot 换个模型修一下')
+  h.runtime.receive(trigger); await h.runtime.idle()
+  const model = { provider: 'worker-provider', model: 'worker-model', reasoningEffort: 'high' }
+  const routed = await h.route({ kind: 'accept', trigger_id: trigger.id, title: 'Model fix', worktree_name: 'model-fix', acknowledgement: '收到。', model })
+  const ticket = h.runtime.store.tickets.get((routed.ticket as { ticket_id: string }).ticket_id)!
+  expect(ticket.execution?.model).toEqual(model)
+  const plain = feishu('9', '@bot 不用指定模型')
+  h.runtime.receive(plain); await h.runtime.idle()
+  const without = await h.route({ kind: 'accept', trigger_id: plain.id, title: 'Default model', worktree_name: 'default-model', acknowledgement: '收到。' })
+  expect(h.runtime.store.tickets.get((without.ticket as { ticket_id: string }).ticket_id)!.execution).not.toHaveProperty('model')
+})
+
 it('stops one follow-up for each ticket it reached, in one call', async () => {
   const one = await h.acceptedTicket(feishu('1', '@bot 修一下回归'))
   const two = await h.acceptedTicket(feishu('3', '@bot 另一件事'))

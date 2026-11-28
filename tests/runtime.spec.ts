@@ -240,6 +240,28 @@ it('relays an explicit member mention as a candidate and creates the ticket, ack
   expect(await route({ kind: 'accept', trigger_id: trigger.id, title: 'again', worktree_name: worktreeName, acknowledgement: 'x' })).toMatchObject({ ticket: { ticket_id: ticket.id } })
 })
 
+it('seeds a worker with the model its accept names, and with the Executor model when it names none', async () => {
+  const resolve = vi.mocked((services.llm as { resolveCallConfig: ReturnType<typeof vi.fn> }).resolveCallConfig)
+  const chosen = feishu('21', '@bot 用指定模型修一下')
+  await receive(chosen)
+  resolve.mockClear()
+  const worker = { provider: 'worker-provider', model: 'worker-model', reasoningEffort: 'high' }
+  const routed = await route({ kind: 'accept', trigger_id: chosen.id, title: 'Chosen model', worktree_name: 'chosen-model', acknowledgement: '收到。', model: worker })
+  await runtime.idle()
+  expect(runtime.store.tickets.get((routed.ticket as { ticket_id: string }).ticket_id)!.execution?.model).toEqual(worker)
+  expect(resolve).toHaveBeenCalledWith(expect.objectContaining(worker))
+  // An accept without a model falls back to the Executor role's model from settings.
+  const fallback = { provider: 'executor-provider', model: 'executor-model' }
+  runtime.store.saveSettings({ ...runtime.store.settings(), executor: { ...runtime.store.settings().executor, model: fallback } })
+  const plain = feishu('22', '@bot 用默认模型修一下')
+  await receive(plain)
+  resolve.mockClear()
+  const other = await route({ kind: 'accept', trigger_id: plain.id, title: 'Default model', worktree_name: 'default-model', acknowledgement: '收到。' })
+  await runtime.idle()
+  expect(runtime.store.tickets.get((other.ticket as { ticket_id: string }).ticket_id)!.execution).not.toHaveProperty('model')
+  expect(resolve).toHaveBeenCalledWith(expect.objectContaining(fallback))
+})
+
 it('fans a person\'s later thread message out to the live worker as context and tells the orchestrator, without an Eval', async () => {
   const { ticket, sessionId } = await acceptedTicket()
   deliveries.mockClear()

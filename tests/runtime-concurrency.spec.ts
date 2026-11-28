@@ -891,6 +891,11 @@ describe('the Executor\'s parts', () => {
       settings, '/state')
     expect(execution).toEqual(expect.objectContaining({ name: 'fix-typo-ticket-01234' }))
     expect(execution).not.toHaveProperty('session')
+    expect(execution).not.toHaveProperty('model')
+    // The worker model an accept chose is kept with the execution, to seed its Session at launch.
+    const model = { provider: 'worker-provider', model: 'worker-model', reasoningEffort: 'high' }
+    expect(ticketExecution(ticket, { kind: 'accept', title: 'Fix', scope: 'the typo', reason: 'r', name: 'fix-typo', model } as never, settings, '/state'))
+      .toMatchObject({ model })
     // The source Trigger goes with the assignment, so the text does not point at it.
     expect(execution.assignment).toContain('Scope: the typo.')
     expect(execution.assignment).not.toContain('trigger/tr1')

@@ -288,6 +288,10 @@ describe('assessment outcomes', () => {
     const auto = settings('auto')
     const outcome = assessmentOutcome(accept(auto), auto, 'inferred')
     expect(outcome).toMatchObject({ kind: 'accept', rules: auto.policy.rules.filter(rule => rule.enabled).map(rule => rule.id), name: 'fix-copy' })
+    expect(outcome).not.toHaveProperty('model')
+    // An assessment may choose the worker model its accept runs on.
+    const model = { provider: 'worker-provider', model: 'worker-model', reasoningEffort: 'high' }
+    expect(assessmentOutcome({ ...accept(auto), model }, auto, 'inferred')).toMatchObject({ kind: 'accept', model })
     expect(assessmentOutcome(accept(settings('observe')), settings('observe'), 'inferred'))
       .toMatchObject({ kind: 'ignore', reason: { code: 'observed', values: { text: 'asked' } }, audit: { would_accept: true } })
     expect(assessmentOutcome(accept(auto, false), auto, 'inferred')).toMatchObject({ kind: 'ignore', reason: { code: 'noRuleMatched' } })
