@@ -1,7 +1,7 @@
 /** Shared view projections for triggers, tickets, threads, decisions, and channel links. */
 import { z } from 'zod'
 import { canRetry, followupOwners, latestReport, liveTicket, settled, threadKey, ticketStage, type ActorRef, type ChannelRef, type Decision,
-  type DecisionKind, type Thread, type ThreadFacts, type Ticket, type TicketStage, type Trigger } from '../../core/index.ts'
+  type DecisionKind, type RoleModel, type Thread, type ThreadFacts, type Ticket, type TicketStage, type Trigger } from '../../core/index.ts'
 import { allowedSender, listedBot } from '../../policy.ts'
 import type { ChannelLink, Localized } from '../../sources/kind.ts'
 import type { SourceRegistry } from '../../sources/registry.ts'
@@ -42,6 +42,8 @@ export interface Snapshot extends ViewHost {
   actor(actor: ActorRef, human?: boolean): ActorView
   /** The owners of follow-ups (see `ownersOf`). */
   owners: Owners
+  /** The Executor role's default worker model from settings; `null` when no route is configured and the DSH default runs workers. */
+  executorModel: RoleModel | null
 }
 export function snapshot(host: ViewHost): Snapshot {
   const { store, sources } = host
@@ -64,7 +66,8 @@ export function snapshot(host: ViewHost): Snapshot {
     const unnamed = sources.kind(source)?.policy?.unnamed
     return { source, id, name: unnamed ? human === false ? unnamed.bot : unnamed.person : named(id) }
   }
-  return { ...host, threadsOf, rule: id => ({ id, name: rules.get(id) ?? id }), actor, owners: ownersOf(store) }
+  return { ...host, threadsOf, rule: id => ({ id, name: rules.get(id) ?? id }), actor, owners: ownersOf(store),
+    executorModel: settings.executor.model }
 }
 
 /**
@@ -138,7 +141,16 @@ export function threadFacts(store: Store, thread: Thread) {
   return { key: thread.key, source: thread.ref.source, title: threadTitle(store, thread), ...url ? { url } : {}, facts: (thread.meta.facts ?? {}) as ThreadFacts }
 }
 export type ThreadFactsView = ReturnType<typeof threadFacts>
-export const ticketLine = (view: Snapshot, ticket: Ticket) => ({ ...ticketSummary(ticket),
+/**
+ * The worker model route a Ticket runs on: its own accept-time choice (`Execution.model`), else the Executor default from
+ * settings, marked by `choice`. Omitted when neither is configured, since the DSH default is not a stored route.
+ */
+export function workerRoute(ticket: Pick<Ticket, 'execution'>, fallback: RoleModel | null) {
+  const chosen = ticket.execution?.model
+  const route = chosen ?? fallback
+  return route ? { worker: { ...route, choice: chosen ? 'ticket' as const : 'default' as const } } : {}
+}
+export const ticketLine = (view: Snapshot, ticket: Ticket) => ({ ...ticketSummary(ticket), ...workerRoute(ticket, view.executorModel),
   threads: view.threadsOf(ticket.id).map(thread => threadFacts(view.store, thread)) })
 export function threadTitle(store: Pick<Store, 'read'>, thread: Thread): string {
   const label = attribute(thread.meta.label)
