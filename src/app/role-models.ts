@@ -2,6 +2,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent, ModelSelection } from '@deepseek-ai/dsh-agent'
 import { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
+import { UserError } from '../core/errors.ts'
 import type { RoleModel } from '../policy.ts'
 
 /** Resolve a configured route through the live provider; catalog membership is not a restriction. */
@@ -9,6 +10,18 @@ export async function resolveRoleModel(ctx: Context, model: RoleModel): Promise<
   const value = await ctx.llm.resolveCallConfig({ provider: model.provider, model: model.model,
     ...(model.reasoningEffort ? { reasoningEffort: ReasoningEffortId(model.reasoningEffort) } : {}) })
   return { provider: value.provider, model: value.model, ...(value.reasoningEffort ? { reasoningEffort: value.reasoningEffort } : {}) }
+}
+
+/**
+ * Preflight the worker model an accept names, through the same live-provider resolution a settings save uses, before any
+ * decision or ticket is recorded: an unavailable route refuses the accept instead of failing the worker's launch later.
+ * An omitted model needs no check; the Executor role's default applies at launch as before.
+ * @throws UserError `modelUnavailable` when the named route cannot resolve.
+ */
+export async function preflightWorkerModel(ctx: Context, model: RoleModel | null | undefined): Promise<void> {
+  if (!model) return
+  try { await resolveRoleModel(ctx, model) }
+  catch (error) { throw new UserError('modelUnavailable', { block: 'worker', error: error instanceof Error ? error.message : String(error) }) }
 }
 
 /** Seed a role's configured model onto a brand-new session before its first request, leaving later manual or durable selections intact. */
