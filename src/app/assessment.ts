@@ -1,4 +1,5 @@
 /** Proactive candidate assessment for the main Session: relays candidate cards, serves bounded context reads, and records outcomes. */
+import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { z } from 'zod'
 import { reasonText, threadKey, type Assessor, type AssessmentOutcome, type Candidate, type EngineForMainSession,
@@ -12,6 +13,7 @@ import { readRepositoryPath } from '../sources/github-read.ts'
 import type { TriggerContext } from '../sources/kind.ts'
 import { relatedTickets } from './cards.ts'
 import { textPage } from './context.ts'
+import { preflightWorkerModel } from './role-models.ts'
 import { AcknowledgementSchema } from './tools/tool.ts'
 import type { Effects } from './effects.ts'
 
@@ -60,6 +62,8 @@ interface EvalReads { cache: ReadCache; context?: AssessmentContext; error?: str
 const NO_CONTEXT = 'This Source gives no Thread context; assess the Trigger\'s own text and the batch.'
 /** Host dependencies used by `MasterAssessor`. */
 export interface AssessorHost {
+  /** DSH Cordis context, whose model catalog an accept's optional worker model is preflighted through. */
+  readonly context: Context
   /** Active evaluations in `Engine` that the assessor reads and decides. */
   readonly engine: Pick<EngineForMainSession, 'candidate' | 'candidateDelivered' | 'decide'>
   readonly commands: Commands
@@ -285,12 +289,16 @@ export class MasterAssessor implements Assessor {
       snapshots.set(cacheKey, body)
       return textPage(read.resource, body, read.offset, 4000)
   }
-  /** Converts the assessment into an outcome under current settings and passes it to `Engine.decide` for policy verification. */
+  /**
+   * Converts the assessment into an outcome under current settings and passes it to `Engine.decide` for policy verification.
+   * An accept's optional worker model is preflighted first: an unavailable route throws `modelUnavailable` and records nothing.
+   */
   async decide(triggerId: string, result: z.infer<typeof AssessmentSchema>, signal?: AbortSignal): Promise<{ state: string; ticket_id?: string; reason: string }> {
     const { candidate } = this.evalFor(triggerId)
     signal?.throwIfAborted()
     let outcome: AssessmentOutcome = assessmentOutcome(result, this.host.settings(), candidate.strength)
     if (outcome.kind === 'accept' && outcome.acknowledgement) outcome = { ...outcome, acknowledgement: checkedImText(outcome.acknowledgement) }
+    if (outcome.kind === 'accept') await preflightWorkerModel(this.host.context, outcome.model)
     const decision = this.host.engine.decide(triggerId, { ...outcome, evalId: candidate.evalId })
     return { state: decision.kind, ...(decision.ticketId ? { ticket_id: decision.ticketId } : {}), reason: reasonText(decision.reason) }
   }

@@ -4,7 +4,8 @@ import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import { agentEvents, installModelSelection, type Agent, type ModelSelection, type ModelSelectionRef } from '@deepseek-ai/dsh-agent'
 import { Session, SessionId } from '@deepseek-ai/dsh-session'
 import { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
-import { initializeRoleModel } from '../src/app/role-models.ts'
+import { initializeRoleModel, preflightWorkerModel } from '../src/app/role-models.ts'
+import { UserError } from '../src/core/errors.ts'
 const contexts: Context[] = []
 afterEach(async () => { await Promise.all(contexts.splice(0).map(ctx => ctx.fiber.dispose())); vi.restoreAllMocks() })
 async function fixture() {
@@ -62,4 +63,18 @@ it('inherits the host when unset and fails unavailable routes before recording a
   resolve.mockRejectedValueOnce(new Error('unknown provider'))
   await expect(initializeRoleModel(ctx, agent, { provider: 'unknown', model: 'x' })).rejects.toThrow('unknown provider')
   expect(agent.session.snapshotEvents().some(event => event.type === 'model/selection')).toBe(false)
+})
+it('preflights an accept\'s worker model through the live provider, and refuses an unavailable route as modelUnavailable', async () => {
+  const { ctx, resolve } = await fixture()
+  // An omitted model needs no resolution: the Executor role's default applies at launch.
+  await preflightWorkerModel(ctx, undefined)
+  await preflightWorkerModel(ctx, null)
+  expect(resolve).not.toHaveBeenCalled()
+  await preflightWorkerModel(ctx, { provider: 'worker-provider', model: 'worker-model', reasoningEffort: 'high' })
+  expect(resolve).toHaveBeenCalledWith({ provider: 'worker-provider', model: 'worker-model', reasoningEffort: ReasoningEffortId('high') })
+  resolve.mockRejectedValueOnce(new Error('unknown provider nowhere'))
+  const failure = await preflightWorkerModel(ctx, { provider: 'nowhere', model: 'ghost' }).catch((error: unknown) => error)
+  expect(failure).toBeInstanceOf(UserError)
+  expect(failure).toMatchObject({ code: 'modelUnavailable', values: { block: 'worker', error: 'unknown provider nowhere' } })
+  expect((failure as Error).message).toBe('The worker model is not available: unknown provider nowhere')
 })
