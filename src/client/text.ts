@@ -18,6 +18,10 @@ export function valueLabel(t: T, group: string, key: string | undefined): string
   const text = t(name)
   return text === name ? key : text
 }
+/** A Ticket's worker route as one line: provider/model, its reasoning effort when set, and whether the Ticket chose it or it is the Executor default. */
+export function workerRouteText(t: T, worker: { provider: string; model: string; reasoningEffort?: string; choice: 'ticket' | 'default' }): string {
+  return `${worker.provider}/${worker.model}${worker.reasoningEffort ? ` · ${worker.reasoningEffort}` : ''} (${valueLabel(t, 'workerChoice', worker.choice)})`
+}
 /** Format one or more structured or raw reasons in the active UI language, truncating multi-line host errors to their first line. */
 export function reasonLabel(t: T, reason: string | Reason | readonly Reason[] | undefined): string {
   if (typeof reason === 'string') return reason ? label(t, { code: reason }) : ''

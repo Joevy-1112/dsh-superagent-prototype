@@ -222,3 +222,24 @@ it('sends one stop for a double click on Confirm', async () => {
   await act(async () => { confirm.click(); confirm.click() })
   expect(server.requests.filter(request => request.path === 'tickets/t1/stop')).toHaveLength(1)
 })
+
+it('shows the worker model route on a Ticket row and its page, marking the ticket\'s own choice and the Executor default', async () => {
+  const chosen = { provider: 'openrouter', model: 'anthropic/claude-opus-5.5', reasoningEffort: 'high', choice: 'ticket' as const }
+  const fallback = { provider: 'bailian', model: 'qwen4-max', choice: 'default' as const }
+  server.tickets.open = [ticketSummary({ worker: chosen }), ticketSummary({ id: 't2', title: '默认模型的工单', worker: fallback }),
+    ticketSummary({ id: 't5', title: '未配置路由的工单' })]
+  await mount()
+  await click(zh['tab.execution'])
+  // A ticket with no configured route shows no worker line at all.
+  expect(all('.dt-ticket-meta .dt-lv').map(item => item.textContent)).toEqual([
+    '工作模型 openrouter/anthropic/claude-opus-5.5 · high (工单)', '工作模型 bailian/qwen4-max (默认)'])
+  server.ticketDetails.t1 = { ...server.ticketDetails.t1!, worker: chosen }
+  await click('修复回归')
+  expect(all('.dt-status-line .dt-lv').map(item => item.textContent)).toEqual(['授权 明确', '发起 飞书 · Alice',
+    '工作模型 openrouter/anthropic/claude-opus-5.5 · high (工单)', expect.stringMatching(/^更新 /)])
+  await remount(en)
+  expect(all('.dt-status-line .dt-lv').map(item => item.textContent)).toContain('Worker openrouter/anthropic/claude-opus-5.5 · high (ticket)')
+  server.ticketDetails.t1 = { ...server.ticketDetails.t1!, worker: fallback }
+  await remount(en)
+  expect(all('.dt-status-line .dt-lv').map(item => item.textContent)).toContain('Worker bailian/qwen4-max (default)')
+})

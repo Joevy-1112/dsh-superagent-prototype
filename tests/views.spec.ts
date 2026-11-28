@@ -7,8 +7,8 @@ import { SettingsSchema } from '../src/policy.ts'
 import { SourceRegistry } from '../src/sources/registry.ts'
 import { feishuKind } from '../src/sources/feishu.ts'
 import { githubKind } from '../src/sources/github.ts'
-import { snapshot, threadSummary, ticketSummary, triggerView } from '../src/app/views/records.ts'
-import { basisFacts, ticketDetail } from '../src/app/views/tickets.ts'
+import { snapshot, threadSummary, ticketLine, ticketSummary, triggerView } from '../src/app/views/records.ts'
+import { basisFacts, ticketDetail, ticketList } from '../src/app/views/tickets.ts'
 import { threadDetail } from '../src/app/views/threads.ts'
 import { droppedReplies, sourcesStatus } from '../src/app/views/sources.ts'
 import { overview } from '../src/app/views/overview.ts'
@@ -318,4 +318,41 @@ it('reads each ticket a page\'s follow-ups reached once, and nothing for a messa
   const records = { tickets: { get: vi.fn() }, threads: { get: vi.fn() }, triggers: store.triggers }
   expect(followupOwners(store.triggers.get('f3')!, records)).toEqual([])
   expect([records.tickets.get, records.threads.get].map(read => read.mock.calls.length)).toEqual([0, 0])
+})
+
+it('shows the worker route a Ticket chose at accept, else the Executor default, on its row and page, and both survive a store reload', () => {
+  store.saveSettings(SettingsSchema.parse({ executor: { model: { provider: 'bailian', model: 'qwen4-max' } } }))
+  const sources = new SourceRegistry(() => store.settings())
+  sources.register(feishuKind); sources.register(githubKind)
+  const host = { store, sources, links }
+  const ticket = (id: string, model?: { provider: string; model: string; reasoningEffort?: string }) => store.tickets.save({
+    id, title: id, decisionId: 'd', channels: [], undelivered: [], createdAt: at, updatedAt: at,
+    mandate: { strength: 'explicit', policyVersion: 'v', basis: { via: 'listed' }, actor: { source: 'feishu', id: 'ou_alice' }, scope: '' },
+    origin: { triggerId: 'e0', triggerIds: ['e0'] }, assignments: [], inputs: [],
+    execution: { name: id, directory: `/w/${id}`, assignment: 'Do it.', ...model ? { model } : {} } })
+  ticket('t1', { provider: 'openrouter', model: 'anthropic/claude-opus-5.5', reasoningEffort: 'high' })
+  ticket('t2')
+  live('t3')
+  const chosen = { provider: 'openrouter', model: 'anthropic/claude-opus-5.5', reasoningEffort: 'high', choice: 'ticket' }
+  const fallback = { provider: 'bailian', model: 'qwen4-max', choice: 'default' }
+  const view = snapshot(host)
+  expect(ticketLine(view, store.tickets.get('t1')!).worker).toEqual(chosen)
+  expect(ticketLine(view, store.tickets.get('t2')!).worker).toEqual(fallback)
+  // A ticket with no Execution of its own runs on the Executor default too.
+  expect(ticketLine(view, store.tickets.get('t3')!).worker).toEqual(fallback)
+  const rows = ticketList(host, 'open', 0, 20).items
+  expect(rows.find(item => item.id === 't1')!.worker).toEqual(chosen)
+  expect(rows.find(item => item.id === 't2')!.worker).toEqual(fallback)
+  expect(ticketDetail(host, 't1')!.worker).toEqual(chosen)
+  expect(ticketDetail(host, 't2')!.worker).toEqual(fallback)
+  // Neither the ticket nor the Executor names a route: the DSH default is not a stored route, so the field stays absent.
+  store.saveSettings(SettingsSchema.parse({}))
+  expect(ticketLine(snapshot(host), store.tickets.get('t2')!)).not.toHaveProperty('worker')
+  store.saveSettings(SettingsSchema.parse({ executor: { model: { provider: 'bailian', model: 'qwen4-max' } } }))
+  store.close()
+  store = new Store(join(directory, 'orchestrator.sqlite'))
+  const reopened = { store, sources: new SourceRegistry(() => store.settings()), links }
+  expect(ticketDetail(reopened, 't1')!.worker).toEqual(chosen)
+  expect(ticketDetail(reopened, 't2')!.worker).toEqual(fallback)
+  expect(ticketList(reopened, 'open', 0, 20).items.find(item => item.id === 't1')!.worker).toEqual(chosen)
 })
