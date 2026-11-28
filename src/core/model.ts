@@ -1,6 +1,8 @@
 /** Domain model of a proactive agent: the concepts and their invariants, independent of any source, policy, or executor. */
 import type { Reason } from './reasons.ts'
 
+/** A provider/model route a role's Session runs on, with an optional reasoning effort; settings and assessments name one the same way. */
+export interface RoleModel { provider: string; model: string; reasoningEffort?: string }
 /** Actor identity in the source's own vocabulary; Policy decides which actors may originate work on that Source. */
 export interface ActorRef { source: string; id: string }
 /** Thread identity; the rule that derives `id` from a native event belongs to the source. */
@@ -312,7 +314,13 @@ export interface Ticket {
  * Thread closed; the ticket then ends unless its work has not finished (see `Tickets.unfinished`).
  */
 export interface Follow { thread: string; own: boolean; closed?: { at: string; outcome: 'merged' | 'closed' } }
-export interface Execution { name: string; directory: string; assignment: string }
+export interface Execution {
+  name: string
+  directory: string
+  assignment: string
+  /** The model its worker Session runs on, chosen when the ticket was accepted; unset falls back to `settings.executor.model`. */
+  model?: RoleModel
+}
 
 /** Whether a ticket is open: it has not ended. */
 export const liveTicket = (ticket: Pick<Ticket, 'ended'>): boolean => !ticket.ended

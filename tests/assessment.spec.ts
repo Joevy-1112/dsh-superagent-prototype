@@ -132,6 +132,9 @@ it('asks the assessment only for decisions its tool accepts, which no longer inc
     AssessmentSchema.safeParse({ decision, rule_assessments: [], direction, title: 't', scope: 's', reason: 'r', ...extra }).success
   expect([result('ignore'), result('unavailable'), result('reopen'), result('stop')]).toEqual([true, true, false, false])
   expect(result('ignore', { ticket_id: 't' })).toBe(false)
+  // An accept may name the worker model its ticket runs on; an incomplete route is refused.
+  expect(result('accept', { model: { provider: 'worker-provider', model: 'worker-model' } })).toBe(true)
+  expect(result('accept', { model: { provider: 'worker-provider' } })).toBe(false)
 })
 
 it('loads a window without the assessment instructions: the trigger once, cut messages with their length, and stubs for the rest',
