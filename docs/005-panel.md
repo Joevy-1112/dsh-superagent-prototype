@@ -31,6 +31,8 @@ A human follow-up still owned by an Executor is marked **Delivered to Ticket**, 
 
 Ticket details show the originating Trigger, Decision and reason, scope and Policy version. Assignments and secondary details are folded below the immediate actions. **Retry** is available for failed Input delivery or a Ticket waiting for a person after a blocked or failed Report. Ended Tickets show outcomes such as **Pull request merged** or **Stopped by a person**.
 
+A Ticket's row and its status line show the worker model route it runs on: the model chosen when it was accepted, marked **(ticket)**, or the current Executor default, marked **(default)**, with the reasoning effort when one is set. A Ticket with neither configured shows no route, since the DeepSeek Harness default is not a stored route. The same route is on `GET tickets` and `GET tickets/:id` as the optional `worker` field.
+
 ## Settings groups
 
 - **Sources:** one card per Source with its switch, fields and verified account facts. GitHub also offers receive-all switches for new Issues, pull requests, comments and default-branch CI. Polling and read limits are under Advanced.
