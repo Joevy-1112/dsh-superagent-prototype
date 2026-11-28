@@ -2,21 +2,25 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { expect, it, vi } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
+import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { AssessmentSchema, EvalReadSchema, MasterAssessor, WorktreeNameSchema, worktreeSegment, type AssessorHost } from '../src/app/assessment.ts'
 import { mainAdmissionPolicy } from '../src/app/context.ts'
 import { Engine, MemoryRepositories, type Executor, type Policy, type Trigger } from '../src/core/index.ts'
 import type { Commands } from '../src/infra/commands.ts'
-import { SettingsSchema } from '../src/policy.ts'
+import { SettingsSchema, type Settings } from '../src/policy.ts'
 import { testDeployment } from './fixtures/deployment.ts'
 import { deferred } from './fixtures/async.ts'
 import { githubKind } from '../src/sources/github.ts'
 import { SourceRegistry } from '../src/sources/registry.ts'
 
+const contexts: Context[] = []
+afterEach(async () => { await Promise.all(contexts.splice(0).map(ctx => ctx.fiber.dispose())) })
+
 /** Assessor fixture backed by in-memory repositories and fake GitHub Issue and file reads. */
 function setup(strength: 'explicit' | 'inferred' = 'inferred', bodies = Array.from({ length: 5 }, (_, i) => `comment ${i}`),
-  threadContext?: AssessorHost['threadContext']) {
+  threadContext?: AssessorHost['threadContext'], settings: Settings = SettingsSchema.parse({})) {
   const comments = bodies.map((body, i) => ({ id: i, html_url: `https://github.com/acme/widgets/issues/1#c${i}`,
     user: { login: 'bob' }, created_at: '2026-09-09T00:00:00Z', body }))
   const gate = { issue: undefined as Promise<void> | undefined }
@@ -38,9 +42,13 @@ function setup(strength: 'explicit' | 'inferred' = 'inferred', bodies = Array.fr
   const repo = new MemoryRepositories()
   const sources = new SourceRegistry(() => SettingsSchema.parse({}))
   sources.register(githubKind)
+  const ctx = new Context(); contexts.push(ctx)
+  const resolve = vi.fn(async (value: unknown) => value)
+  ctx.reflect.provide('llm', { resolveCallConfig: resolve })
   let engine!: Engine
   const host: AssessorHost = {
-    get engine() { return engine }, commands, deployment: testDeployment(), settings: () => SettingsSchema.parse({}),
+    context: ctx,
+    get engine() { return engine }, commands, deployment: testDeployment(), settings: () => settings,
     threadContext: threadContext ?? (trigger => sources.threadContext(trigger)),
     effects: { enqueue: () => {}, handle: () => {} }, paused: () => false, deliver: async () => {}, candidateCard: async candidate => ({ eval_id: candidate.evalId }),
   }
@@ -60,7 +68,7 @@ function setup(strength: 'explicit' | 'inferred' = 'inferred', bodies = Array.fr
   // Per-Eval state retained by the assessor and released when the Eval ends.
   const kept = assessor as unknown as { evals: Map<string, unknown> }
   const size = () => kept.evals.size
-  return { repo, engine, assessor, tools, size, gate }
+  return { repo, engine, assessor, tools, size, gate, resolve }
 }
 const issue = (n: number): Trigger => ({ id: `issue-${n}`, source: 'github', threads: [{ source: 'github', id: String(n) }], actor: { source: 'github', id: 'bob' }, human: true,
   at: new Date(Date.UTC(2026, 8, 9, 0, 0, n)).toISOString(), text: `issue ${n}`, url: `https://github.com/acme/widgets/issues/${n}`, meta: { number: n } })
@@ -135,6 +143,26 @@ it('asks the assessment only for decisions its tool accepts, which no longer inc
   // An accept may name the worker model its ticket runs on; an incomplete route is refused.
   expect(result('accept', { model: { provider: 'worker-provider', model: 'worker-model' } })).toBe(true)
   expect(result('accept', { model: { provider: 'worker-provider' } })).toBe(false)
+})
+
+it('preflights an accept\'s worker model before recording anything: an unavailable route refuses, a resolvable one accepts', async () => {
+  const s = setup('inferred', undefined, undefined, SettingsSchema.parse({ eval: { mode: 'auto' } }))
+  s.engine.receive(issue(1)); s.engine.evaluateDue()
+  const decision = { trigger_id: 'issue-1', decision: 'accept', title: 'Model fix', worktree_name: 'model-fix', scope: 'fix the model route',
+    reason: 'explicit request', intent_evidence: 'the message names the change', model: { provider: 'nowhere', model: 'ghost' },
+    rule_assessments: [{ rule_id: 'copy', matched: true, reason: 'copy change' }, { rule_id: 'visual', matched: false, reason: 'not visual' }],
+    direction: { implementation_requested: true, target_basis: 'specified', requires_design_decision: false, evidence: 'the message names the target' } }
+  s.resolve.mockRejectedValueOnce(new Error('unknown provider nowhere'))
+  await expect(s.tools.orchestrator_eval_decide!(decision, signal)).rejects.toMatchObject({ code: 'modelUnavailable',
+    values: { block: 'worker', error: 'unknown provider nowhere' } })
+  expect(s.resolve).toHaveBeenCalledWith(expect.objectContaining({ provider: 'nowhere', model: 'ghost' }))
+  // Nothing was recorded: no ticket, no decision, and the Eval still holds the trigger.
+  expect(s.repo.tickets.list()).toEqual([])
+  expect(s.repo.decisions.byThread('github:1')).toEqual([])
+  expect(s.engine.candidate('issue-1')).toBeDefined()
+  // The same assessment accepts once the route resolves.
+  expect(await s.tools.orchestrator_eval_decide!(decision, signal)).toMatchObject({ state: 'accept', ticket_id: expect.any(String) })
+  expect(s.repo.tickets.list()).toHaveLength(1)
 })
 
 it('loads a window without the assessment instructions: the trigger once, cut messages with their length, and stubs for the rest',

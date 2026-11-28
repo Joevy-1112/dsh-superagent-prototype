@@ -229,6 +229,29 @@ it('keeps the optional worker model an accept names with its ticket, and leaves 
   expect(h.runtime.store.tickets.get((without.ticket as { ticket_id: string }).ticket_id)!.execution).not.toHaveProperty('model')
 })
 
+it('refuses an accept naming an unavailable worker model without creating a ticket, leaving the trigger and the call\'s other items', async () => {
+  const ghost = feishu('10', '@bot 用未知模型修一下'), plain = feishu('11', '@bot 顺便修这个')
+  h.runtime.receive(ghost); h.runtime.receive(plain)
+  await h.runtime.idle()
+  const resolve = (h.ctx as unknown as { llm: { resolveCallConfig: ReturnType<typeof vi.fn> } }).llm.resolveCallConfig
+  resolve.mockClear()
+  resolve.mockRejectedValueOnce(new Error('unknown provider nowhere'))
+  const model = { provider: 'nowhere', model: 'ghost' }
+  const { results } = await h.runTool(h.runtime.masterId, 'orchestrator_route', { decisions: [
+    { kind: 'accept', trigger_id: ghost.id, title: 'Ghost model', worktree_name: 'ghost-model', acknowledgement: '收到。', model },
+    { kind: 'accept', trigger_id: plain.id, title: 'Plain fix', worktree_name: 'plain-fix', acknowledgement: '收到。' },
+  ] }) as { results: Record<string, unknown>[] }
+  expect(results[0]).toEqual({ trigger_id: ghost.id, kind: 'accept', refused: 'The worker model is not available: unknown provider nowhere' })
+  expect(results[1]).toMatchObject({ trigger_id: plain.id, kind: 'accept', decision: 'accept' })
+  expect(resolve).toHaveBeenCalledWith(expect.objectContaining(model))
+  // The refused item recorded no ticket and no decision; the other item's ticket is the only one.
+  expect(h.runtime.store.tickets.list()).toHaveLength(1)
+  expect(h.runtime.store.decisions.byThread(`feishu:${CHAT}:om_10`)).toEqual([])
+  // The same trigger accepts with the same model once its route resolves, and the chosen model persists.
+  const routed = await h.route({ kind: 'accept', trigger_id: ghost.id, title: 'Ghost model', worktree_name: 'ghost-model', acknowledgement: '收到。', model })
+  expect(h.runtime.store.tickets.get((routed.ticket as { ticket_id: string }).ticket_id)!.execution?.model).toEqual(model)
+})
+
 it('stops one follow-up for each ticket it reached, in one call', async () => {
   const one = await h.acceptedTicket(feishu('1', '@bot 修一下回归'))
   const two = await h.acceptedTicket(feishu('3', '@bot 另一件事'))
