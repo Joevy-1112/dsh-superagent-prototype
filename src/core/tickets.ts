@@ -412,9 +412,10 @@ export class Tickets extends EnginePart {
     const event = ended ? `ended (${state})` : `reported ${state}`
     this.addInput(parent, { id: key('input', parentId, 'child', child.id, at), kind: 'note', at,
       text: `Child ticket ${child.id} "${child.title}" ${event}${summary ? `: ${summary.slice(0, 600)}` : ''}` })
-    const channel = this.source(parent)?.channel ?? parent.channels[0]
+    const origin = this.source(parent)
+    const channel = (origin ? this.channelFor(origin) : undefined) ?? parent.channels[0]
     if (!channel) return
-    const request = this.source(parent)?.text ?? ''
+    const request = origin?.text ?? ''
     const chinese = /\p{Script=Han}/u.test(request) && !/[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(request)
     // Keep the IM notice well under the 100-word limit, whatever the report's length.
     const title = (child.title.replace(/\s+/g, ' ').slice(0, chinese ? 30 : 60)) || child.id

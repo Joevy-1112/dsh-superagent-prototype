@@ -1,7 +1,7 @@
 /** Shared base class and configuration for Engine domain parts. */
 import { UserError } from './errors.ts'
 import { followupOwners, reached, threadKey } from './model.ts'
-import type { Thread, ThreadRef, Ticket, Trigger } from './model.ts'
+import type { ChannelRef, Thread, ThreadRef, Ticket, Trigger } from './model.ts'
 import type { Assessor, AssessmentOutcome, DomainEvent, DomainEvents, Executor, Outbox, Policy, Repositories, SourceScope } from './ports.ts'
 
 export interface EngineOptions {
@@ -74,6 +74,8 @@ export abstract class EnginePart {
     return thread.subscriptions.flatMap(id => { const ticket = this.repo.tickets.get(id); return ticket ? [ticket] : [] })
   }
   protected source(ticket: Ticket): Trigger | undefined { return this.repo.triggers.get(ticket.origin.triggerId) }
+  /** The Channel to reply to a Trigger from, rebuilt by its Source when the stored address predates fields such as a bot's open_id. */
+  protected channelFor(trigger: Trigger): ChannelRef | undefined { return this.options.scope.replyChannel?.(trigger) ?? trigger.channel }
   protected reaches(ticket: Ticket, trigger: Trigger, context = true): boolean {
     return reached(ticket, trigger, k => this.repo.threads.get(k), context)
   }

@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Engine, MemoryRepositories, key, type Assessor, type Executor, type Thread, type Ticket, type Trigger } from '../src/core/index.ts'
-import { backfillChat, consumerRetry, feishuKind, feishuTriggerId, feishuRef, feishuTime, feishuTrigger, historyEvent }
+import { backfillChat, consumerRetry, feishuKind, feishuReplyChannel, feishuTriggerId, feishuRef, feishuTime, feishuTrigger, historyEvent, resolveBotOpenId }
   from '../src/sources/feishu.ts'
+import { sendFeishu } from '../src/sources/feishu-channel.ts'
 import { KV } from '../src/kv.ts'
 import { apply as applyFeishu, pollThreads as pollFeishuThreads } from '../src/sources/feishu.ts'
 import { runFeishu } from '../src/sources/feishu-loops.ts'
@@ -121,6 +122,46 @@ describe('feishu source', () => {
     expect(feishuRef(trigger)).toEqual({ triggerId: trigger.id, chatId: 'oc_1', messageId: 'om_2', at: trigger.at })
     expect(feishuTrigger({ message_id: 'om_3', chat_id: 'oc_1', chat_type: 'p2p', sender_id: 'ou_bot', sender_type: 'bot', content: 'me', create_time: '1' }, 'ou_bot', 'cli_bot')).toBeUndefined()
     expect(feishuTrigger(historyEvent({ message_id: 'om_4', chat_id: 'oc_1', create_time: '2', sender: { id: 'ou_x', sender_type: 'app' }, body: { content: '{"text":"from app"}' } }, 'oc_1', false), 'ou_bot', 'cli_bot')).toMatchObject({ human: false, text: 'from app', threads: [{ id: 'oc_1:om_4' }] })
+  })
+  it('mentions a bot sender in a reply, and never a person, falling back without an open_id', async () => {
+    const bot = feishuTrigger({ message_id: 'om_bot', chat_id: 'oc_1', chat_type: 'group', sender_id: 'cli_other', sender_type: 'bot',
+      open_bot_id: 'ou_other', content: 'CI failed', create_time: '1' }, 'ou_bot', 'cli_bot')!
+    expect(bot).toMatchObject({ human: false, actor: { id: 'cli_other' }, meta: { openBotId: 'ou_other' },
+      channel: { address: { chatId: 'oc_1', messageId: 'om_bot', bot: 'true', openBotId: 'ou_other' } } })
+    const person = feishuTrigger({ message_id: 'om_person', chat_id: 'oc_1', chat_type: 'group', sender_id: MEMBER, sender_type: 'user',
+      content: 'CI failed', create_time: '1' }, 'ou_bot', 'cli_bot')!
+    expect(person.channel!.address).toEqual({ chatId: 'oc_1', messageId: 'om_person' })
+    expect(person.meta).not.toHaveProperty('openBotId')
+    // A Trigger stored before its bot open_id was known is rebuilt at reply time from its actor.
+    const legacy = { ...bot, actor: { source: 'feishu', id: 'ou_other' },
+      channel: { ...bot.channel!, address: { chatId: 'oc_1', messageId: 'om_bot' } }, meta: { ...bot.meta } }
+    delete (legacy.meta as { openBotId?: string }).openBotId
+    expect(feishuReplyChannel(legacy)).toMatchObject({ address: { chatId: 'oc_1', messageId: 'om_bot', bot: 'true', openBotId: 'ou_other' } })
+    expect(feishuReplyChannel(person)).toBe(person.channel)
+    const sent: string[][] = []
+    const commands = { lark: async (args: string[]) => { sent.push(args); return {} } } as unknown as Commands
+    await sendFeishu({ commands }, { id: 'reply-bot', channel: bot.channel!, text: 'Done', kind: 'reply' })
+    expect(sent.at(-1)).toContain('<at user_id="ou_other"></at> Done')
+    await sendFeishu({ commands }, { id: 'reply-person', channel: person.channel!, text: 'Done', kind: 'reply' })
+    expect(sent.at(-1)).not.toContain('<at')
+    const log = vi.fn()
+    const unresolved = feishuTrigger({ message_id: 'om_unknown', chat_id: 'oc_1', chat_type: 'group', sender_id: 'cli_unknown', sender_type: 'bot',
+      content: 'CI failed', create_time: '1' }, 'ou_bot', 'cli_bot')!
+    expect(unresolved.channel!.address).toEqual({ chatId: 'oc_1', messageId: 'om_unknown', bot: 'true' })
+    await sendFeishu({ commands, log }, { id: 'reply-unknown', channel: unresolved.channel!, text: 'Done', kind: 'reply' })
+    expect(sent.at(-1)).not.toContain('<at')
+    expect(log).toHaveBeenCalledWith('A Feishu bot message has no open_id; sending its reply without a mention')
+  })
+  it('resolves a bot sender\'s open_id through lark-cli once and caches it', async () => {
+    const h = host()
+    const event = { message_id: 'om_bot', chat_id: 'oc_1', chat_type: 'group', sender_id: 'cli_other', sender_type: 'bot', content: 'hi', create_time: '1' }
+    const lark = vi.spyOn(h.commands, 'lark').mockResolvedValue({ messages: [{ message_id: 'om_bot', sender: { open_bot_id: 'ou_other' } }] })
+    expect(await resolveBotOpenId(h, event)).toBe('ou_other')
+    expect(await resolveBotOpenId(h, event)).toBe('ou_other')
+    expect(lark).toHaveBeenCalledTimes(1)
+    expect(lark).toHaveBeenCalledWith(['im', '+messages-mget', '--message-ids', 'om_bot', '--no-reactions'])
+    expect(h.store.get(KV.feishu.botOpenId('cli_other'))).toBe('ou_other')
+    h.store.close()
   })
   it('polls subscribed threads and stores unseen replies as triggers on that thread', async () => {
     const h = host()

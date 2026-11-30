@@ -196,6 +196,8 @@ The Sources answer that for a deleted Issue or a locked conversation on GitHub, 
 
 A reply to a review comment that no longer exists goes to the pull request's conversation instead.
 
+A Feishu reply to a message a bot wrote mentions that bot, because Feishu delivers a bot only the messages that mention it; a person's message is not mentioned, and one whose bot open_id is unknown goes without a mention.
+
 A dropped message keeps its record, with when and why it was dropped and the Ticket it was for, so it is never queued again; a dropped acknowledgement reads as dropped, not sent.
 ### Pause processing
 
