@@ -156,6 +156,18 @@ def prune_logs(profile):
         path.unlink(missing_ok=True)
 
 
+def provider_env():
+    """Provider API keys the profile's llm-pi-ai providers resolve, read from the Hermes .env file."""
+    env = {}
+    envfile = Path.home() / '.hermes' / '.env'
+    if envfile.exists():
+        for line in envfile.read_text().splitlines():
+            match = re.match(r'^(BAILIAN_API_KEY|OPENROUTER_API_KEY|DEEPSEEK_API_KEY)=(\S+)$', line.strip())
+            if match:
+                env[match.group(1)] = match.group(2)
+    return env
+
+
 def start(args):
     session = 'dsh-' + args.profile
     pids = processes(args.profile)
@@ -174,7 +186,8 @@ def start(args):
         log.touch()
         prune_logs(args.profile)
         # `exec` replaces the shell so the pane PID printed by tmux is the DSH service process itself.
-        command = ('umask 077; exec ' + shlex.join([dsh, '--profile', args.profile, '--no-open'])
+        keys = ' '.join(f'{name}={shlex.quote(value)}' for name, value in provider_env().items())
+        command = ('umask 077; exec ' + ('env ' + keys + ' ' if keys else '') + shlex.join([dsh, '--profile', args.profile, '--no-open'])
                    + ' >> ' + shlex.quote(str(log)) + ' 2>&1')
         # Reuse an existing tmux session without disturbing other windows.
         target = ['new-window', '-t', '=' + session + ':'] if exists else ['new-session', '-s', session]

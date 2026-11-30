@@ -355,10 +355,12 @@ async function readNotified(ctx: SourceContext, round: Round, number: number, it
     // `issues/<n>` also returns PRs with `pull_request` set; handle them in the PR branch below.
     isPr = !!issue.pull_request
     if (!isPr) {
-      // An Issue opened by someone other than the agent since the cursor brings its body so a mention in it reaches the gate.
-      // A mention added by a later edit to the body is not read: only the author can be the actor of the body.
+      // An Issue opened since the cursor brings its body so a mention in it reaches the gate. The CLI account's own
+      // Issues are received too: with a personal gh the operator opens Issues under the CLI's account, and the policy's
+      // allowlist still decides who may start work. A mention added by a later edit to the body is not read: only the
+      // author can be the actor of the body.
       const login = ctx.deployment.github?.login ?? ''
-      const opened = Date.parse(issue.created_at) >= Date.parse(since) && !sameName(issue.user.login, login)
+      const opened = Date.parse(issue.created_at) >= Date.parse(since)
       if (opened) await ctx.receive(issueTrigger(issue, login))
       await intakeComments(ctx, { number, isPr: false, url: issue.html_url }, since, round)
       nameThread(ctx, number, issue.title)
