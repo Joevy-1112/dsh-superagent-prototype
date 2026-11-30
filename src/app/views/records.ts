@@ -15,6 +15,8 @@ export const page = <T>(items: T[], offset: number, limit: number) => ({ items: 
 const DAY = 86_400_000
 export const dayAgo = () => new Date(Date.now() - DAY).toISOString()
 export const newestFirst = (a: Ticket, b: Ticket) => b.updatedAt.localeCompare(a.updatedAt)
+/** How many of a Ticket's child Tickets are still open: they hold its end and keep it in the `children` stage. */
+export const awaitingChildren = (children: readonly Ticket[]): number => children.filter(child => !child.ended).length
 
 /** Sender projection for the UI; automated notices have an empty `id` and no `name`. */
 export interface ActorView { source: string; id: string; name?: Localized }
@@ -118,8 +120,9 @@ function ticketNote(ticket: Ticket, stage: TicketStage): { text: string; error: 
   if ((stage.action !== 'blocked' && stage.action !== 'failed') || !summary) return undefined
   return { text: preview(summary.split('\n')[0]!), error: stage.action === 'failed' }
 }
-export function ticketSummary(ticket: Ticket) {
-  const stage = ticketStage(ticket)
+/** A ticket row for the panel; `awaiting` is how many of its child Tickets are still open, which its stage depends on. */
+export function ticketSummary(ticket: Ticket, awaiting = 0) {
+  const stage = ticketStage(ticket, awaiting)
   const note = ticketNote(ticket, stage)
   const state = liveTicket(ticket) ? 'open' as const : 'ended' as const
   return { id: ticket.id, title: ticket.title, state, ...stage, ...note ? { note } : {},
@@ -151,7 +154,8 @@ export function workerRoute(ticket: Pick<Ticket, 'execution'>, fallback: RoleMod
   const route = chosen ?? fallback
   return route ? { worker: { ...route, choice: chosen ? 'ticket' as const : 'default' as const } } : {}
 }
-export const ticketLine = (view: Snapshot, ticket: Ticket) => ({ ...ticketSummary(ticket), ...workerRoute(ticket, view.executorModel),
+export const ticketLine = (view: Snapshot, ticket: Ticket) => ({ ...ticketSummary(ticket, awaitingChildren(view.store.read.children(ticket.id))),
+  ...workerRoute(ticket, view.executorModel),
   threads: view.threadsOf(ticket.id).map(thread => threadFacts(view.store, thread)) })
 export function threadTitle(store: Pick<Store, 'read'>, thread: Thread): string {
   const label = attribute(thread.meta.label)

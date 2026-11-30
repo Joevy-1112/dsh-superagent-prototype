@@ -32,6 +32,17 @@ describe('ticketStage', () => {
     ['a progress Report', ticket({ assignments: [reported('progress')] }), { stage: 'working' }],
     ['an ended Ticket', ticket({ ended, attention, assignments: [reported('failed')] }), { stage: 'ended' }],
   ])('%s', (_name, value, stage) => { expect(ticketStage(value)).toEqual(stage) })
+  it('waits in the children stage after a ready Report while a child Ticket is still open', () => {
+    const ready = ticket({ assignments: [reported('ready')] })
+    expect(ticketStage(ready, 1)).toEqual({ stage: 'children' })
+    expect(ticketStage(ready, 2)).toEqual({ stage: 'children' })
+    expect(ticketStage(ready, 0)).toEqual({ stage: 'person', action: 'review' })
+    // A person's question and a failed delivery still come first, and an ended Ticket is ended.
+    expect(ticketStage(ticket({ attention, assignments: [reported('ready')] }), 1)).toEqual({ stage: 'person', action: 'answer' })
+    expect(ticketStage(ticket({ delivery: { error: 'offline', at: '' }, assignments: [reported('ready')] }), 1))
+      .toEqual({ stage: 'person', action: 'delivery' })
+    expect(ticketStage(ticket({ ended, assignments: [reported('ready')] }), 1)).toEqual({ stage: 'ended' })
+  })
 })
 
 describe('canRetry', () => {

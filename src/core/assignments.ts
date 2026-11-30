@@ -92,7 +92,8 @@ export class Assignments extends EnginePart {
   }
   /**
    * Records a worker status report on an open ticket's current assignment, updating `attention`, `answers`, held automated
-   * inputs, and ending the ticket when `dropped` or when `ready` and not waiting on followed threads (`followsDone`).
+   * inputs, and ending the ticket when `dropped` or when `ready` and not waiting on followed threads (`followsDone`) or on
+   * child tickets it dispatched that are still open, which hold the end until they settle.
    * @throws UserError for an unknown or ended ticket, an ended assignment, a question combined with a ready result or answer,
    * or a question/answer referencing a non-human or unreached trigger.
    */
@@ -133,7 +134,9 @@ export class Assignments extends EnginePart {
     const ready = !ticket.follows?.length ? 'completed' : this.tickets.followsDone(ticket)?.outcome
     // A dropped report after a close the ticket deferred ends it as the close did, which its final notice tells.
     const outcome = report.state === 'dropped' ? this.tickets.followsDone(ticket)?.outcome ?? 'dropped' : report.state === 'ready' ? ready : undefined
-    if (outcome) this.tickets.end(ticketId, 'executor', outcome, at)
+    // Open child tickets hold the end: the report is recorded and the ticket waits, in the `children` stage, until the last
+    // child settles and tells its worker the tree is complete (see `Tickets.childResult`). A person's stop ends it regardless.
+    if (outcome && !this.tickets.openChildren(ticketId).length) this.tickets.end(ticketId, 'executor', outcome, at)
     return this.require(ticketId)
   }
   /** The ticket, while it is open and `assignmentId` runs it. */

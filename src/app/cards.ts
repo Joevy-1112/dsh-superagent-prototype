@@ -14,26 +14,27 @@ export function triggerCard(trigger: Trigger, disposition?: TriggerDisposition) 
       delivered_to: disposition.fanout } } : {}) }
 }
 /** The states a ticket card shows: an open ticket's stage (docs/003), and an ended ticket's outcome. */
-export const TICKET_STATES = ['person/delivery', 'person/answer', 'person/review', 'person/blocked', 'person/failed', 'working', 'working/queued', 'idle',
-  'completed', 'merged', 'closed', 'dropped', 'stopped'] as const
+export const TICKET_STATES = ['person/delivery', 'person/answer', 'person/review', 'person/blocked', 'person/failed', 'children', 'working',
+  'working/queued', 'idle', 'completed', 'merged', 'closed', 'dropped', 'stopped'] as const
 export type TicketCardState = typeof TICKET_STATES[number]
-function cardState(ticket: Ticket): TicketCardState {
+function cardState(ticket: Ticket, awaitingChildren = 0): TicketCardState {
   if (ticket.ended) return ticket.ended.outcome
-  const stage = ticketStage(ticket)
+  const stage = ticketStage(ticket, awaitingChildren)
   if (stage.stage === 'person') return `person/${stage.action}`
+  if (stage.stage === 'children') return 'children'
   return stage.stage === 'idle' ? 'idle' : stage.stage === 'working' && stage.action ? 'working/queued' : 'working'
 }
 /** A live child Ticket's place in its parent's card: its id and the state its own card shows. */
 export interface ChildCard { ticket_id: string; state: TicketCardState }
 /**
  * A ticket card for a model: its stage and latest report preview, and the live children it dispatched, which carry their own
- * states and leave the parent's state alone.
+ * states. A ticket with a live child is in the `children` stage after a ready report, since it ends once they settle.
  */
 export function ticketCard(ticket: Ticket, children: readonly Ticket[] = []) {
   const ended = ticket.ended && { at: ticket.ended.at, by: ticket.ended.by, reason: ticket.ended.reason ?? ticket.ended.outcome }
   const { attention } = ticket
   const live = children.filter(child => !child.ended)
-  return { ticket_id: ticket.id, title: ticket.title, state: cardState(ticket), strength: ticket.mandate.strength,
+  return { ticket_id: ticket.id, title: ticket.title, state: cardState(ticket, live.length), strength: ticket.mandate.strength,
     role: ticket.role ?? 'implement', ...(ticket.difficulty ? { difficulty: ticket.difficulty } : {}),
     ...(pullOf(ticket) ? { pr_number: pullOf(ticket) } : {}), ...(ended ? { ended } : {}),
     ...(live.length ? { children: live.map((child): ChildCard => ({ ticket_id: child.id, state: cardState(child) })) } : {}),

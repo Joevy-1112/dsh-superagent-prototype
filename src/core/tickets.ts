@@ -393,7 +393,22 @@ export class Tickets extends EnginePart {
     this.letGo(ticketId, waiting, left)
     this.emit('ticket.ended', { ticketId, by, outcome, ...why })
     this.childResult(ticket, outcome, true, at)
+    // A person's stop or a Thread's close ends a parent while children may still be open: tell each to wind down instead of
+    // reporting into a parent that is gone. A parent held by its children reaches here only this way.
+    if (by === 'human' || outcome === 'merged' || outcome === 'closed') {
+      for (const child of this.openChildren(ticketId)) {
+        this.addInput(child, { id: key('input', child.id, 'parent-ended', at), kind: 'note', at,
+          text: `Parent ticket ${ticketId} ended (${outcome}); finish and report what you started, and dispatch no further child Tickets.` })
+      }
+    }
     for (const assignment of stopping) this.options.executor.stop(ticket, assignment, reason ?? outcome)
+  }
+  /**
+   * The child Tickets a parent dispatched that are still open, oldest first: they hold the parent's end until they settle
+   * (see `Assignments.report`), and their results reach it as they report or end (see `childResult`).
+   */
+  openChildren(ticketId: string): Ticket[] {
+    return this.repo.tickets.open().filter(ticket => ticket.parentTicket === ticketId)
   }
   /**
    * Give a child's parent the result a report finished with, when that report is `ready`, `blocked` or `failed`. A `ready`
@@ -404,9 +419,9 @@ export class Tickets extends EnginePart {
   }
   /**
    * Tell a live parent Ticket what its child reported or how it ended, as a note Input its worker reads on its next turn and
-   * as a notice on the parent's own Thread, in the language of the parent's request. The parent's own stage does not change.
-   * A child without a parent, or with an unknown or ended one, tells nobody; the result id is dated at `at`, so the report
-   * and the end it caused deliver one result.
+   * as a notice on the parent's own Thread, in the language of the parent's request. A child without a parent, or with an
+   * unknown or ended one, tells nobody; the result id is dated at `at`, so the report and the end it caused deliver one
+   * result. The last child to end adds a note asking the parent to report its own result, since it may now end.
    */
   private childResult(child: Ticket, state: string, ended: boolean, at: string): void {
     const parentId = child.parentTicket
@@ -417,6 +432,11 @@ export class Tickets extends EnginePart {
     const event = ended ? `ended (${state})` : `reported ${state}`
     this.addInput(parent, { id: key('input', parentId, 'child', child.id, at), kind: 'note', at,
       text: `Child ticket ${child.id} "${child.title}" ${event}${summary ? `: ${summary.slice(0, 600)}` : ''}` })
+    // The last child to settle releases the parent: it ends on its own next report, so its worker is told the tree is complete.
+    if (ended && !this.openChildren(parentId).length) {
+      this.addInput(parent, { id: key('input', parentId, 'children', child.id, at), kind: 'note', at,
+        text: `Every child Ticket of this Ticket ended; report the Ticket's own result with orchestrator_report.` })
+    }
     const origin = this.source(parent)
     const channel = (origin ? this.channelFor(origin) : undefined) ?? parent.channels[0]
     if (!channel) return

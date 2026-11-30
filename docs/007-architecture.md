@@ -547,7 +547,7 @@ Settings and prompt saves return the saved configuration. Policy sync returns th
 - A Thread window: the first five messages and five on either side of the Trigger. Messages use `{id, from, at, text}`, normally limited to 400 characters, or 1,200 for the two on either side. Truncated messages include `chars`; image references use `images`.
 - Other loaded messages as `{id, from, preview}` stubs of 50 characters. `orchestrator_eval_read` expands them by id.
 
-Ticket cards use the closed `TICKET_STATES` set from `src/app/cards.ts`: an open stage such as `person/review` or `working/queued`, or an ended outcome. A card and its detail also list the Ticket's live children as `{ticket_id, state}` pairs; the parent's own state is unchanged. Acknowledgements are limited to 100 words whether submitted through accept, assessment or `orchestrator_ack`.
+Ticket cards use the closed `TICKET_STATES` set from `src/app/cards.ts`: an open stage such as `person/review` or `working/queued`, or an ended outcome. A card and its detail also list the Ticket's live children as `{ticket_id, state}` pairs; a parent's own state is `children` while a `ready` report waits on them. Acknowledgements are limited to 100 words whether submitted through accept, assessment or `orchestrator_ack`.
 
 ### Read resources
 
