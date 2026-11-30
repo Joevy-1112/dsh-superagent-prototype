@@ -9,6 +9,14 @@ export type TicketRole = typeof TICKET_ROLES[number]
 /** How hard the main Session judged a request; recorded on the Ticket, not gated in this phase. */
 export const TICKET_DIFFICULTIES = ['easy', 'hard'] as const
 export type TicketDifficulty = typeof TICKET_DIFFICULTIES[number]
+/** How deep a child Ticket may sit below a top-level one: a Ticket below depth 3 may not dispatch another. */
+export const MAX_TICKET_DEPTH = 3
+/**
+ * The depth a Ticket created for `parentTicket` takes: 0 without a parent, else the parent's depth plus one (a parent
+ * recorded before depth existed counts as 0). The engine refuses to create one deeper than {@link MAX_TICKET_DEPTH}.
+ */
+export const childDepth = (parentTicket: string | undefined, parent: Pick<Ticket, 'depth'> | undefined): number =>
+  parentTicket ? (parent?.depth ?? 0) + 1 : 0
 /** Actor identity in the source's own vocabulary; Policy decides which actors may originate work on that Source. */
 export interface ActorRef { source: string; id: string }
 /** Thread identity; the rule that derives `id` from a native event belongs to the source. */
@@ -290,9 +298,21 @@ export interface Ticket {
   role?: TicketRole
   /**
    * The parent Ticket this one was dispatched for, named by a `[parent:<ticketId>]` prefix at the start of its starting
-   * Trigger's text. This phase records the link only; it has no state machine or result flow.
+   * Trigger's text. When it reports `ready`, `blocked` or `failed`, or ends, the parent receives the result as a note Input
+   * and a notice on its Thread; the parent's own stage does not change.
    */
   parentTicket?: string
+  /**
+   * How deep this Ticket sits below a top-level one: 0 when a request started it, else the parent's depth plus one. A Ticket
+   * at {@link MAX_TICKET_DEPTH} may not dispatch another child, which the Engine refuses at accept time. Tickets recorded
+   * before depth existed are top-level.
+   */
+  depth?: number
+  /**
+   * Placeholder for a Ticket tree's budget, its iterations and the child Tickets it may start. Recorded for later engine
+   * policy; this phase does not set or enforce it.
+   */
+  budget?: { iterations?: number; children?: number }
   /** How hard the main Session judged the request; recorded for later engine policy, which this phase does not gate. */
   difficulty?: TicketDifficulty
   mandate: Mandate

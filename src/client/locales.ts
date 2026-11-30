@@ -589,6 +589,7 @@ const TEXT = {
   'reason.noAdmissible': ['没有可准入的触发', 'No admissible Trigger'],
   'reason.startedTicket': ['已经开过工单 {ticket}', 'Already started Ticket {ticket}'],
   'reason.acceptedBefore': ['触发 {trigger} 之前已接单', 'Trigger {trigger} was accepted before'],
+  'reason.childDepthExceeded': ['子工单深度 {depth} 超过上限 {max}', 'Child Ticket depth {depth} exceeds the limit {max}'],
   'reason.routed': ['已转给工单 {ticket}', 'Routed to Ticket {ticket}'],
   'reason.stopUnknown': ['要停止的工单不存在或已结束', 'The Ticket to stop is unknown or ended'],
   'reason.stopNotExplicit': ['停止需要名单里的人明确要求', 'Stopping needs an explicit request from someone on the list'],

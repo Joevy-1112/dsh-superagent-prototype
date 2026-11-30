@@ -72,6 +72,16 @@ it('reads the working sets alone, in SQLite as in memory, and follows each save'
   expect(ids(store.read.subscribedThreads('github'))).toEqual(['github:2'])
   store.close()
 })
+it('lists the child Tickets a parent dispatched, oldest first', () => {
+  const store = new Store(join(directory, 'orchestrator.sqlite'))
+  store.tickets.save(ticket('parent', 'open', [{ state: 'running' }]))
+  store.tickets.save({ ...ticket('first', 'open', [{ state: 'running' }]), parentTicket: 'parent', depth: 1 })
+  store.tickets.save({ ...ticket('second', 'ended', [{ state: 'ended' }]), parentTicket: 'parent', depth: 1 })
+  store.tickets.save({ ...ticket('other', 'open', [{ state: 'running' }]), parentTicket: 'elsewhere', depth: 1 })
+  expect(store.read.children('parent').map(item => item.id)).toEqual(['first', 'second'])
+  expect(store.read.children('none')).toEqual([])
+  store.close()
+})
 it('adds the working sets to a database that predates them, from the rows it holds', () => {
   const path = join(directory, 'orchestrator.sqlite')
   const db = new DatabaseSync(path)

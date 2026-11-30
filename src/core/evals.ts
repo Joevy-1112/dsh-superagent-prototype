@@ -1,12 +1,12 @@
 /** Evals: the Thread-level assessments of queued Triggers, and the Decisions they end with. */
 import { key } from './ids.ts'
 import { UserError } from './errors.ts'
-import { liveTicket, threadKey } from './model.ts'
+import { childDepth, liveTicket, MAX_TICKET_DEPTH, threadKey } from './model.ts'
 import type { Decision, DecisionKind, Evaluation, Mandate, MandateBasis, Strength, Thread, Trigger } from './model.ts'
 import type { AssessmentOutcome, Candidate, Policy } from './ports.ts'
 import { said, type Reason } from './reasons.ts'
 import { EnginePart, type EngineOptions } from './part.ts'
-import type { Tickets } from './tickets.ts'
+import { triggerParentTicket, type Tickets } from './tickets.ts'
 
 /** An outcome for the Eval that holds a Trigger; `evalId` names the Eval it was judged for, so a later Eval refuses it. */
 export type Outcome = AssessmentOutcome & { evalId?: string }
@@ -302,14 +302,21 @@ export class Evals extends EnginePart {
     }
     return this.accept(thread, evaluation, outcome)
   }
-  /** Record an accept with the Mandate the Eval gives, and have Tickets create its ticket. */
+  /** Record an accept with the Mandate the Eval gives, and have Tickets create its ticket; a child deeper than the limit is refused instead. */
   private accept(thread: Thread, evaluation: Evaluation, outcome: Extract<AssessmentOutcome, { kind: 'accept' }>): Decision {
     const at = this.now()
+    const audit = outcome.audit ? { audit: outcome.audit } : {}
+    // A dispatch names its parent in the starting Trigger's text: past the deepest allowed level the Router refuses it, as an ignore that says why.
+    const parentTicket = triggerParentTicket(this.repo.triggers.get(evaluation.primary ?? evaluation.triggerIds.at(-1)!)?.text ?? '')
+    const depth = childDepth(parentTicket, parentTicket ? this.repo.tickets.get(parentTicket) : undefined)
+    if (depth > MAX_TICKET_DEPTH) {
+      return this.finish(thread, evaluation, { kind: 'ignore', reason: [{ code: 'childDepthExceeded',
+        values: { depth: String(depth), max: String(MAX_TICKET_DEPTH), parent: parentTicket! } }], ...audit })
+    }
     const basis = { ...evaluation.basis, ...(outcome.rules ? { rules: outcome.rules } : {}) }
     const { strength, policyVersion, actor } = evaluation
     const mandate: Mandate = { strength, policyVersion, basis, actor, scope: outcome.scope }
     const ticketId = key('ticket', evaluation.id)
-    const audit = outcome.audit ? { audit: outcome.audit } : {}
     const decision = this.finish(thread, evaluation, { kind: 'accept', reason: reasonOf(outcome.reason), ...audit, mandate, ticketId })
     this.tickets.create(ticketId, decision.id, mandate, evaluation, outcome, at)
     return decision
