@@ -55,7 +55,7 @@ const RouteItemSchema = z.object({
   acknowledgement: z.string().nullish().describe(`accept: one brief sentence of at most ${IM_WORDS} words naming the concrete change and intended result in the source language. It is posted as a reply to the original source on acceptance, so do not quote the source; quote an earlier proposal briefly only when the trigger merely confirms it and the sentence does not already state it. No generic I will handle it.`),
   note: z.string().nullish().describe(`accept and attach: ${RoutingNoteSchema.description ?? ''}`),
   model: RoleModelSchema.nullish().describe('accept: an optional worker model route (provider, model, optional reasoningEffort); omit it to use the Executor model in settings.'),
-  role: TicketRoleSchema.nullish().describe('accept: implement (default), review, test, research or orchestrator.'),
+  role: TicketRoleSchema.nullish().describe('accept: implement (default), review, test, research or orchestrate.'),
   difficulty: TicketDifficultySchema.nullish(),
   reason: z.string().nullish().describe('ignore and stop: why, at most 500 characters; an ignore needs it.'),
 }).strict()

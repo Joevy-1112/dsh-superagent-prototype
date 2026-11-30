@@ -23,15 +23,20 @@ const STATUS_REQUEST = 'Report the current ticket status with orchestrator_repor
 /** A child result's word on its parent's Thread, in the language of the parent's request. */
 const CHILD_STATE_ZH: Record<string, string> = { ready: '结果已就绪', blocked: '被阻塞', failed: '失败', completed: '已完成', merged: '已合并',
   closed: '已关闭', dropped: '已放弃', stopped: '已停止' }
-/** A bracketed role prefix a Trigger's text may start with, before any leading whitespace or punctuation, case-insensitively. */
-const ROLE_PREFIX = /^[\s\p{P}]*\[\s*(review|test|research|implement|orchestrator)\s*\]/iu
+/**
+ * A bracketed role prefix a Trigger's text may start with, before any leading whitespace or punctuation, case-insensitively.
+ * `[hard]` names the orchestrate role, which splits a hard request into child Tickets.
+ */
+const ROLE_PREFIX = /^[\s\p{P}]*\[\s*(review|test|research|implement|orchestrate|hard)\s*\]/iu
 /**
  * The role a Trigger's text deterministically names at its start, which overrides the role an assessment proposed: a
- * `[review]`, `[test]`, `[research]`, `[implement]` or `[orchestrator]` prefix, case-insensitively, after leading whitespace or
- * punctuation. None when the text starts otherwise, including when a prefix appears only later in it; the first prefix wins.
+ * `[review]`, `[test]`, `[research]`, `[implement]` or `[orchestrate]` prefix, or `[hard]` for `orchestrate`, case-insensitively,
+ * after leading whitespace or punctuation. None when the text starts otherwise, including when a prefix appears only later in it;
+ * the first prefix wins.
  */
 export function triggerRole(text: string): TicketRole | undefined {
   const role = ROLE_PREFIX.exec(text)?.[1]?.toLowerCase()
+  if (role === 'hard') return 'orchestrate'
   return TICKET_ROLES.find(candidate => candidate === role)
 }
 /** A bracketed parent prefix a Trigger's text may start with, before any leading whitespace or punctuation, case-insensitively. */

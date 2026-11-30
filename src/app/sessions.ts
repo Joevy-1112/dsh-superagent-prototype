@@ -53,10 +53,10 @@ export const WORKER_PRESET = 'dsh-superagent-worker', ROUTER_PRESET = 'dsh-super
 export const ORCHESTRATOR_PRESET = 'dsh-superagent-orchestrator'
 /**
  * The preset an Executor Session runs under for a Ticket's role. A `review` Ticket gets the read-only reviewer preset, and an
- * `orchestrator` Ticket the preset that can dispatch child Tickets with lark-dsh-bot; the other roles run the worker preset.
+ * `orchestrate` Ticket the preset that can dispatch child Tickets with lark-dsh-bot; the other roles run the worker preset.
  */
 export const rolePreset = (role: TicketRole | undefined): string =>
-  role === 'review' ? REVIEWER_PRESET : role === 'orchestrator' ? ORCHESTRATOR_PRESET : WORKER_PRESET
+  role === 'review' ? REVIEWER_PRESET : role === 'orchestrate' ? ORCHESTRATOR_PRESET : WORKER_PRESET
 declare module '@deepseek-ai/cordis' {
   interface Events {
     /** DSH's agent preset registry selected `agentPreset` for a Session. */
