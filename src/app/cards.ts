@@ -23,12 +23,20 @@ function cardState(ticket: Ticket): TicketCardState {
   if (stage.stage === 'person') return `person/${stage.action}`
   return stage.stage === 'idle' ? 'idle' : stage.stage === 'working' && stage.action ? 'working/queued' : 'working'
 }
-export function ticketCard(ticket: Ticket) {
+/** A live child Ticket's place in its parent's card: its id and the state its own card shows. */
+export interface ChildCard { ticket_id: string; state: TicketCardState }
+/**
+ * A ticket card for a model: its stage and latest report preview, and the live children it dispatched, which carry their own
+ * states and leave the parent's state alone.
+ */
+export function ticketCard(ticket: Ticket, children: readonly Ticket[] = []) {
   const ended = ticket.ended && { at: ticket.ended.at, by: ticket.ended.by, reason: ticket.ended.reason ?? ticket.ended.outcome }
   const { attention } = ticket
+  const live = children.filter(child => !child.ended)
   return { ticket_id: ticket.id, title: ticket.title, state: cardState(ticket), strength: ticket.mandate.strength,
     role: ticket.role ?? 'implement', ...(ticket.difficulty ? { difficulty: ticket.difficulty } : {}),
     ...(pullOf(ticket) ? { pr_number: pullOf(ticket) } : {}), ...(ended ? { ended } : {}),
+    ...(live.length ? { children: live.map((child): ChildCard => ({ ticket_id: child.id, state: cardState(child) })) } : {}),
     ...(attention ? { attention: { question: attention.question, ...attention.triggerId ? { trigger_id: attention.triggerId } : {} } } : {}),
     preview: preview(latestReport(ticket)?.summary ?? ''), read: `ticket/${ticket.id}` }
 }
@@ -57,10 +65,10 @@ export function newestPage<T, L>(items: readonly T[], offset: number, size: numb
   return { items: newest.slice(offset, offset + size).map(line), ...more ? { next_resource: next, next_offset: offset + size } : {} }
 }
 export interface TicketThread { thread: string; context?: true; bound?: true }
-/** Projects a ticket with its linked triggers, threads, and first pages of assignments and inputs, omitting decision IDs for workers. */
-export function ticketDetails(ticket: Ticket, threads: TicketThread[], batch: readonly Trigger[], worker = false) {
+/** Projects a ticket with its linked triggers, threads, live children, and first pages of assignments and inputs, omitting decision IDs for workers. */
+export function ticketDetails(ticket: Ticket, threads: TicketThread[], batch: readonly Trigger[], worker = false, children: readonly Ticket[] = []) {
   // Drop card preview because the latest report's preview is already shown on the first assignment entry.
-  const { preview: _preview, ...card } = ticketCard(ticket)
+  const { preview: _preview, ...card } = ticketCard(ticket, children)
   return { ...card, trigger_id: ticket.origin.triggerId, ...batch.length ? { batch: batch.map(batchLine) } : {},
     ...worker ? {} : { decision_id: ticket.decisionId }, threads, directory: ticket.execution?.directory,
     scope: ticket.mandate.scope, requested_by: ticket.mandate.actor.id,
@@ -93,5 +101,5 @@ export function textPage(resource: string, text: string, offset: number, limit: 
 }
 export function relatedTickets(tickets: readonly Ticket[]) {
   const order = [...tickets].sort((a, b) => Number(!a.ended) === Number(!b.ended) ? b.createdAt.localeCompare(a.createdAt) : a.ended ? 1 : -1)
-  return { related_tickets: order.slice(0, 8).map(ticketCard), tickets_total: tickets.length }
+  return { related_tickets: order.slice(0, 8).map(ticket => ticketCard(ticket)), tickets_total: tickets.length }
 }
