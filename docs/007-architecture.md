@@ -510,7 +510,7 @@ The main Session also has DeepSeek Harness's `skill`, `bash`, `read`, `read_imag
 
 ### Presets and wait limits
 
-The main Session uses `dsh-superagent-router` (`ROUTER_PRESET`). Shell commands and job waits return after 5 seconds. If the Web UI selects another preset before the first turn, `Sessions` restores this preset, or the worker role's preset for a worker: `dsh-superagent-reviewer` (`REVIEWER_PRESET`) for a `review` Ticket, otherwise `dsh-superagent-worker` (`WORKER_PRESET`).
+The main Session uses `dsh-superagent-router` (`ROUTER_PRESET`). Shell commands and job waits return after 5 seconds. If the Web UI selects another preset before the first turn, `Sessions` restores this preset, or the worker role's preset for a worker: `dsh-superagent-reviewer` (`REVIEWER_PRESET`) for a `review` Ticket, `dsh-superagent-orchestrator` (`ORCHESTRATOR_PRESET`) for an `orchestrator` Ticket, otherwise `dsh-superagent-worker` (`WORKER_PRESET`).
 
 The `noWait` guard in `src/app/sessions.ts` refuses main-Session shell commands that invoke `sleep` at a command position, shell `timeoutMs` above 30 seconds, and `job_output` waits above 5 seconds. Reports and job results arrive automatically, so waiting only delays incoming candidates.
 
@@ -531,7 +531,7 @@ Each Executor has six application tools:
 
 A hand-back returns `queued: false` if another Ticket still owns the message, or this Ticket never owned it. For example, a bot message went to Eval independently.
 
-The worker preset is defined in `cordis.patch.yml` and selected through `WORKER_PRESET`; a `review` Ticket selects `REVIEWER_PRESET`, the same preset without the write and edit tools, subagents or web, with a reviewer persona and role instructions. `WORK_TOOLS` in `src/app/sessions.ts` retains available file, search, shell, job, web, skill, todo and subagent tools. Workers do not receive tools for asking or presenting to a person, changing the profile, scheduling work outside worker slots, starting or messaging other Sessions, or editing external documents. Tool calls are refused after the Ticket ends.
+The worker preset is defined in `cordis.patch.yml` and selected through `WORKER_PRESET`; a `review` Ticket selects `REVIEWER_PRESET`, the same preset without the write and edit tools, subagents or web, with a reviewer persona and role instructions. An `orchestrator` Ticket selects `ORCHESTRATOR_PRESET`, the reviewer's read-only file tools and the worker's shell and job limits, with an orchestrator persona; its shell carries the `lark-dsh-bot` CLI that dispatches child Tickets. `WORK_TOOLS` in `src/app/sessions.ts` retains available file, search, shell, job, web, skill, todo and subagent tools. Workers do not receive tools for asking or presenting to a person, changing the profile, scheduling work outside worker slots, starting or messaging other Sessions, or editing external documents. Tool calls are refused after the Ticket ends.
 
 ### Result shapes and assessment context
 

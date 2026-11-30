@@ -4,7 +4,7 @@ import type { Reason } from './reasons.ts'
 /** A provider/model route a role's Session runs on, with an optional reasoning effort; settings and assessments name one the same way. */
 export interface RoleModel { provider: string; model: string; reasoningEffort?: string }
 /** The kind of work a Ticket asks its Executor for, which selects its agent preset. */
-export const TICKET_ROLES = ['implement', 'review', 'test', 'research'] as const
+export const TICKET_ROLES = ['implement', 'review', 'test', 'research', 'orchestrator'] as const
 export type TicketRole = typeof TICKET_ROLES[number]
 /** How hard the main Session judged a request; recorded on the Ticket, not gated in this phase. */
 export const TICKET_DIFFICULTIES = ['easy', 'hard'] as const
@@ -288,6 +288,11 @@ export interface Ticket {
   decisionId: string
   /** What kind of work it asks for; its Executor Session runs the preset this role selects. Tickets recorded before roles existed implement. */
   role?: TicketRole
+  /**
+   * The parent Ticket this one was dispatched for, named by a `[parent:<ticketId>]` prefix at the start of its starting
+   * Trigger's text. This phase records the link only; it has no state machine or result flow.
+   */
+  parentTicket?: string
   /** How hard the main Session judged the request; recorded for later engine policy, which this phase does not gate. */
   difficulty?: TicketDifficulty
   mandate: Mandate

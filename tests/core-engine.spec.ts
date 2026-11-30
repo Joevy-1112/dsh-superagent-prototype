@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { Engine, MemoryRepositories, UserError, followupOwners, key, runningAssignment, ticketOutcome, ticketStage,
   waitsForPerson } from '../src/core/index.ts'
 import type { Assessor, Assignment, Candidate, EngineOptions, Executor, OutboundMessage, Outcome, Policy, Ticket, TicketRole, Trigger } from '../src/core/index.ts'
-import { triggerRole } from '../src/core/tickets.ts'
+import { triggerParentTicket, triggerRole } from '../src/core/tickets.ts'
 
 const member = { source: 'chat', id: 'alice' }
 const guest = { source: 'chat', id: 'guest' }
@@ -293,6 +293,7 @@ describe('trigger role prefixes', () => {
     expect(triggerRole('  [TeSt] 跑一遍')).toBe('test')
     expect(triggerRole('，[RESEARCH] 调研')).toBe('research')
     expect(triggerRole('。[Implement] 实现')).toBe('implement')
+    expect(triggerRole('[orchestrator] 编排')).toBe('orchestrator')
     expect(triggerRole('[ review ] 审查')).toBe('review')
   })
   it('takes the first of several prefixes, and none from a prefix that does not start the text', () => {
@@ -315,9 +316,38 @@ describe('trigger role prefixes', () => {
     }
     expect(ticket('[test] 补充用例', 'review').role).toBe('test')
     expect(ticket('[review] [test] 审查并补充用例', 'implement').role).toBe('review')
+    expect(ticket('[orchestrator] 编排这个任务', 'implement').role).toBe('orchestrator')
     expect(ticket('补充用例', 'review').role).toBe('review')
     expect(ticket('补充用例').role).toBe('implement')
     expect(ticket('请 [test] 补充用例', 'review').role).toBe('review')
+  })
+})
+describe('trigger parent prefixes', () => {
+  const parent = '0123456789abcdef0123456789abcdef'
+  it('reads a bracketed parent prefix at the start, ignoring case and leading whitespace or punctuation', () => {
+    expect(triggerParentTicket(`[parent:${parent}] 子任务`)).toBe(parent)
+    expect(triggerParentTicket(`  [ Parent : ${parent.toUpperCase()} ] 子任务`)).toBe(parent)
+    expect(triggerParentTicket(`，[parent:${parent}] 子任务`)).toBe(parent)
+  })
+  it('reads none from a prefix that does not start the text, is malformed, or names no ticket id', () => {
+    expect(triggerParentTicket(`请 [parent:${parent}] 一下`)).toBeUndefined()
+    expect(triggerParentTicket(`@bot [parent:${parent}] 一下`)).toBeUndefined()
+    expect(triggerParentTicket(`[parent:${parent.slice(0, 31)}] 子任务`)).toBeUndefined()
+    expect(triggerParentTicket('[parent:not-a-ticket-id] 子任务')).toBeUndefined()
+    expect(triggerParentTicket('任务')).toBeUndefined()
+  })
+  it('records the parent the starting Trigger names, and leaves it unset otherwise', () => {
+    /** Accepts `text` and returns its Ticket. */
+    const ticket = (text: string): Ticket => {
+      const h = harness()
+      h.engine.receive(trigger('1', { text })); h.pump()
+      const decision = h.decide(h.requests.at(-1)!, { kind: 'accept', title: 'Child', scope: 'small', reason: 'requested' })
+      h.settle()
+      return h.repo.tickets.get(decision.ticketId!)!
+    }
+    expect(ticket(`[parent:${parent}] 子任务`).parentTicket).toBe(parent)
+    expect(ticket('子任务')).not.toHaveProperty('parentTicket')
+    expect(ticket(`请 [parent:${parent}] 子任务`)).not.toHaveProperty('parentTicket')
   })
 })
 describe('resume and stop', () => {
