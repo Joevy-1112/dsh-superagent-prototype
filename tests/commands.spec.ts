@@ -32,6 +32,24 @@ describe('account-isolated operations', () => {
   it('refuses Feishu commands when the deployment has no Feishu bot', async () => {
     await expect(new Commands(() => testDeployment({ feishu: undefined }), {}, new AbortController().signal).lark(['im', '+chat-list'])).rejects.toThrow('The Feishu Source has no working bot CLI')
   })
+  it('sends a worker reply or notice as the worker bot, and acknowledgements and router messages as the router bot', async () => {
+    const router = { cli: '/path/router-lark', botId: 'ou_router', appId: 'cli_router', brand: 'feishu' as const, name: 'Router' }
+    const worker = { cli: '/path/worker-lark', botId: 'ou_worker', appId: 'cli_worker', brand: 'feishu' as const, name: 'Worker' }
+    const commands = new Commands(() => testDeployment({ feishu: router, workerFeishu: worker }), {}, new AbortController().signal)
+    const run = vi.spyOn(commands, 'run').mockResolvedValue('{"ok":true,"data":{}}')
+    const channel = feishuChannel('oc_1', 'om_1')
+    await send(commands, { ...reply, id: 'worker-reply', channel, bot: 'worker' })
+    expect(run.mock.calls[0]![0]).toBe('/path/worker-lark')
+    await send(commands, { ...reply, id: 'router-ack', channel, kind: 'acknowledgement' })
+    expect(run.mock.calls[1]![0]).toBe('/path/router-lark')
+    await send(commands, { ...reply, id: 'router-notice', channel, kind: 'notice' })
+    expect(run.mock.calls[2]![0]).toBe('/path/router-lark')
+    // A worker message falls back to the router bot when no worker bot is configured.
+    const single = new Commands(() => testDeployment({ feishu: router }), {}, new AbortController().signal)
+    const once = vi.spyOn(single, 'run').mockResolvedValue('{"ok":true,"data":{}}')
+    await send(single, { ...reply, id: 'worker-single', channel, bot: 'worker' })
+    expect(once.mock.calls[0]![0]).toBe('/path/router-lark')
+  })
   it('reconciles an uncertain GitHub send with its stable marker', async () => {
     const commands = new Commands(() => deployment, {}, new AbortController().signal)
     vi.spyOn(commands,'pages').mockResolvedValue([{ body:'<!-- dsh-superagent:stable-operation -->',user:{login:'agent-bot'} }])

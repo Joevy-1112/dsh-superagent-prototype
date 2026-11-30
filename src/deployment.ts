@@ -46,7 +46,7 @@ export const GithubAccountsSchema = z.object({
   repository: z.string().trim().regex(/^([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)?$/, 'owner/name').default(''),
   cli: z.string().trim().default(''),
 })
-export const FeishuBotSchema = z.object({ cli: z.string().trim().default('') })
+export const FeishuBotSchema = z.object({ cli: z.string().trim().default(''), workerCli: z.string().trim().default('') })
 /** Source configuration keys that affect deployment setup and trigger a restart when changed. */
 export const SETUP_FIELDS: Readonly<Record<string, readonly string[]>> = { github: Object.keys(GithubAccountsSchema.shape), feishu: Object.keys(FeishuBotSchema.shape) }
 
@@ -60,7 +60,10 @@ export interface Deployment extends Machine {
   repository: string
   /** The agent's GitHub account; absent in local mode, where nothing reaches GitHub as the agent. */
   github?: { cli: string; login: string; noreply: string }
+  /** The router/orchestrator bot: receives messages and sends acknowledgements and router notices. */
   feishu?: FeishuBot
+  /** The worker bot: sends a Ticket's replies and child-result notices when the Feishu Source names one. */
+  workerFeishu?: FeishuBot
 }
 export interface FeishuBot { cli: string; appId: string; brand: 'feishu' | 'lark'; botId: string; name: string }
 
@@ -119,12 +122,17 @@ export async function resolveDeployment(machine: Machine, github: unknown, probe
 
 const AuthStatus = z.object({ appId: z.string().regex(/^cli_[A-Za-z0-9]+$/), brand: z.enum(['feishu', 'lark']).default('feishu'), identities: z.object({ bot: z.object({ status: z.string() }) }) })
 const BotInfo = z.object({ bot: z.object({ open_id: z.string().regex(/^ou_[A-Za-z0-9]+$/), app_name: z.string().default('') }) })
+/** The bots a Feishu Source may name: the router/orchestrator's `cli`, and the worker's optional `workerCli`. */
+export type FeishuBotRole = 'orchestrator' | 'worker'
 /**
  * Verify that the configured Feishu CLI is authenticated as a bot and restricted to strict mode `bot`.
- * Workers invoke this CLI as `lark-cli`, so a CLI that also permits a user identity would let workers act as that user.
+ * Workers invoke the router's CLI as `lark-cli`, so a CLI that also permits a user identity would let workers act as that user.
+ * `role` selects whose CLI to verify: the orchestrator's `cli` unless `worker`, then the worker bot's `workerCli`.
  */
-export async function resolveFeishuBot(machine: Machine, feishu: unknown, probe: Probe, path = process.env.PATH ?? ''): Promise<FeishuBot | undefined> {
-  const { cli: name } = FeishuBotSchema.parse(feishu ?? {})
+export async function resolveFeishuBot(machine: Machine, feishu: unknown, probe: Probe, path = process.env.PATH ?? '',
+  role: FeishuBotRole = 'orchestrator'): Promise<FeishuBot | undefined> {
+  const config = FeishuBotSchema.parse(feishu ?? {})
+  const name = role === 'worker' ? config.workerCli : config.cli
   if (!name) return undefined
   const fail = (error: unknown): never => { throw error instanceof SetupError ? error : new SetupError('feishuCliFailed', { output: reason(error) }) }
   let cli = ''

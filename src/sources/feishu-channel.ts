@@ -18,7 +18,8 @@ const gone = (error: unknown): boolean => error instanceof CliError && error.cod
 /**
  * Replies in the topic of the target message; Feishu keeps at most one reply per idempotency key (the outgoing message's `message.id`).
  * Feishu delivers a bot's messages only when they mention it, so a reply to a bot sender is prefixed with its mention; one whose
- * open_id is unknown goes without and logs why, and a person's message is never mentioned.
+ * open_id is unknown goes without and logs why, and a person's message is never mentioned. A worker's reply or notice goes out
+ * as the worker bot (`message.bot`), and the router/orchestrator's as its own bot.
  */
 export async function sendFeishu(host: Pick<SourceContext, 'commands' | 'log'>, message: OutboundMessage): Promise<'sent' | 'gone'> {
   const messageId = message.channel.address.messageId
@@ -30,7 +31,7 @@ export async function sendFeishu(host: Pick<SourceContext, 'commands' | 'log'>, 
   const mention = bot === 'true' && openBotId && /^ou_[A-Za-z0-9]+$/.test(openBotId) ? `<at user_id="${openBotId}"></at> ` : ''
   const text = checkedImText(`${mention}${message.text}`)
   const reply = ['im', '+messages-reply', '--message-id', messageId, '--markdown', text, '--reply-in-thread', '--idempotency-key', message.id]
-  try { await host.commands.lark(reply) }
+  try { await host.commands.lark(reply, undefined, message.bot ?? 'orchestrator') }
   catch (error) {
     if (gone(error)) return 'gone'
     throw error

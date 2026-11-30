@@ -16,12 +16,23 @@ export type ReplyRequest =
   | { purpose: 'answer' | 'result' | 'attention'; ticketId?: string; triggerId?: string; question?: string; text: string }
 /** A queued message: its id, whether it went out, and whether an earlier request had queued it already. */
 export interface Reply { id: string; status: ReplyStatus; reused: boolean }
+/** The longest a Ticket title may be in a reply's `[role] title → result` line, so the line stays within an IM message. */
+const REPLY_TITLE_CHARS = 40
+/**
+ * The line a reply to a person starts with: `[role] ticket title → result`, the ticket's role (or `implement` for one recorded
+ * before roles existed) and its title, shortened to one line, before the result the worker reported.
+ */
+export const replyLine = (ticket: Pick<Ticket, 'id' | 'role' | 'title'>, result: string): string => {
+  const title = ticket.title.replace(/\s+/g, ' ').trim().slice(0, REPLY_TITLE_CHARS) || ticket.id
+  return `[${ticket.role ?? 'implement'}] ${title} → ${result}`
+}
 
 /**
  * Replies writes the Engine's messages to Channels through the Outbox port: an acknowledgement, the answer to a person's
  * question, a ticket's result, and its question for a person, each only when its rule allows it, under a deterministic id
- * that keeps it from going out twice (idempotent). The Engine routes `reply` here; Tickets asks it for the acknowledgement
- * an accept carries, and Assignments asks it to withdraw a question a report replaced.
+ * that keeps it from going out twice (idempotent). An acknowledgement is the router's; an answer, result or question is the
+ * worker's, so it goes out as the worker bot and starts with `[role] ticket title → `. The Engine routes `reply` here; Tickets
+ * asks it for the acknowledgement an accept carries, and Assignments asks it to withdraw a question a report replaced.
  */
 export class Replies extends EnginePart {
   /**
@@ -78,7 +89,10 @@ export class Replies extends EnginePart {
     // Attention replies must match the ticket's currently open question text.
     if (request.purpose === 'attention' && (!attention || attention.question !== request.question)) throw new UserError('notAttention')
     if (request.purpose === 'answer' && !trigger?.human) throw new UserError('notQuestion')
+    // A reply is the worker's result, answer or question, so it goes out as the worker bot and leads with its role and title.
+    // The id keeps using the text as the request wrote it, so a receipt queued before the prefix existed still matches.
     const id = attention ? key('attention-reply', attention.id) : key('reply', trigger?.id ?? ticket?.id ?? '', request.text)
+    const text = ticket ? replyLine(ticket, request.text) : request.text
     const existing = this.options.outbox.status(id)
     const ready = !ticket || !trigger || ticket.answers?.includes(trigger.id)
     if (request.purpose === 'answer' && !ready && !existing) throw new UserError('noAnswer')
@@ -86,7 +100,7 @@ export class Replies extends EnginePart {
     const channel = request.purpose === 'answer' ? this.channelFor(trigger!)
       : (asker ? this.channelFor(asker) : undefined) ?? (ticket ? this.sourceChannel(ticket) : undefined)
     if (!channel) throw new UserError('noChannel')
-    this.options.outbox.send({ id, channel, text: request.text, kind: 'reply', ...ticket ? { ticketId: ticket.id } : {} })
+    this.options.outbox.send({ id, channel, text, kind: 'reply', bot: 'worker', ...ticket ? { ticketId: ticket.id } : {} })
     if (request.purpose === 'answer' && ticket && trigger && ticket.answers?.includes(trigger.id)) {
       ticket.answers = ticket.answers.filter(item => item !== trigger.id)
       this.repo.tickets.save(ticket)

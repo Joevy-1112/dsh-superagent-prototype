@@ -10,7 +10,7 @@ import { renderPrompt } from '@deepseek-ai/dsh-system-prompt'
 import { Runtime } from '../src/app/runtime.ts'
 import { jobRegistry } from './fixtures/host.ts'
 import { evalsHealth } from '../src/app/views/overview.ts'
-import { mandateInstructions } from '../src/executor/dsh.ts'
+import { mandateInstructions, roleInstructions } from '../src/executor/dsh.ts'
 import { masterPrompt } from '../src/app/context.ts'
 import { reference, testMachine } from './fixtures/deployment.ts'
 import type { Machine } from '../src/deployment.ts'
@@ -1890,4 +1890,17 @@ it('keeps the Policy the main Session judges by in its prompt, after admission a
   await runtime.settings.save('policy', { ...saved.policy, rules: rules.map(rule => ({ ...rule, enabled: false })) }, runtime.store.blockRevision('policy'), 'panel')
   expect(policy()).toContain('No rule is enabled: a proactive candidate can only be ignored.')
   expect(policy()).toContain('The accept mode and the rules decide proactive candidates only')
+})
+
+describe('role instructions', () => {
+  it('tells an orchestrate ticket to mention the configured worker bot after the parent prefix that child dispatch needs', () => {
+    const bot = { name: 'worker们', botId: 'ou_54fe0faa28f6691cad6e4b849986bdf2' }
+    const instructions = roleInstructions('orchestrate', bot)
+    // The parent prefix must come first, so the dispatch is still recognised as a child of this ticket.
+    expect(instructions.indexOf('[parent:<your ticket id>]')).toBeLessThan(instructions.indexOf(`<at user_id="${bot.botId}"></at>`))
+    expect(instructions).toContain('mentions the worker bot worker们')
+    // Without a worker bot the instruction stays exactly as before, and other roles carry no dispatch text.
+    expect(roleInstructions('orchestrate')).not.toContain('<at user_id=')
+    expect(roleInstructions('implement', bot)).toBe('')
+  })
 })

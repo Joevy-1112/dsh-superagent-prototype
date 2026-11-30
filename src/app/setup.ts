@@ -60,8 +60,11 @@ export class Setup {
   /** Verify account CLIs for a modified source block before saving, ignoring setup errors belonging to other blocks. */
   async checkAccounts(block: SettingsBlock, settings: Settings): Promise<void> {
     const { machine } = this.host
-    const check = block === 'source:feishu' ? resolveFeishuBot(machine, settings.sources.feishu?.config, this.probe())
-      : resolveDeployment(machine, settings.sources.github?.config, this.probe())
+    const probe = this.probe()
+    const check = block === 'source:feishu'
+      ? Promise.all([resolveFeishuBot(machine, settings.sources.feishu?.config, probe),
+        resolveFeishuBot(machine, settings.sources.feishu?.config, probe, undefined, 'worker')])
+      : resolveDeployment(machine, settings.sources.github?.config, probe)
     await check.catch((error: unknown) => { if (!(error instanceof SetupError) || error.place === block.slice(7)) throw error })
   }
   async blockCommands(blocked: readonly string[]): Promise<void> {
@@ -83,7 +86,16 @@ export class Setup {
       context.logger.warn('dsh-superagent leaves Feishu out: %s', error.message)
       return undefined
     })
-    const resolved = { ...deployment, ...(feishu ? { feishu } : {}) }
+    // A worker bot is optional, but one the Source names must work: the panel reports it as a Feishu problem, and without it
+    // worker replies would go out as the router bot as before.
+    const workerFeishu = feishu && await resolveFeishuBot(machine, settings.sources.feishu?.config, probe, undefined, 'worker')
+      .catch((error: unknown) => {
+        if (!(error instanceof SetupError)) throw error
+        this.feishuProblem = error.problem
+        context.logger.warn('dsh-superagent leaves the worker bot out: %s', error.message)
+        return undefined
+      })
+    const resolved = { ...deployment, ...(feishu ? { feishu } : {}), ...(workerFeishu ? { workerFeishu } : {}) }
     const machineProblem = (error: unknown): never => {
       if (error instanceof SetupError) throw error
       throw new SetupError('environmentFailed', { output: error instanceof Error ? error.message : String(error) })

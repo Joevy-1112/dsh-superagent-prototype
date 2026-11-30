@@ -108,4 +108,17 @@ describe('setup', () => {
     program(join(dir, 'bin', 'lark-cli'), 'echo "not configured" >&2; exit 1')
     await refuses('feishuCliFailed', { output: expect.stringContaining('not configured') })
   })
+  it('reads the worker bot from its own bot-only lark-cli, and finds none when the Feishu Source names only the router bot', async () => {
+    program(join(dir, 'bin', 'lark-worker'), lark({ appId: 'cli_worker', brand: 'lark', identities: { bot: { status: 'ready' } } }, 'bot',
+      { bot: { open_id: 'ou_worker', app_name: 'Worker Bot' }, code: 0 }))
+    const worker = await resolveFeishuBot(machine(), { cli: 'lark-cli', workerCli: 'lark-worker' }, probe, path, 'worker')
+    expect(worker).toEqual({ cli: join(dir, 'bin', 'lark-worker'), appId: 'cli_worker', brand: 'lark', botId: 'ou_worker', name: 'Worker Bot' })
+    // The router bot still resolves from `cli`; without `workerCli` the worker role resolves nothing.
+    expect((await resolveFeishuBot(machine(), { cli: 'lark-cli', workerCli: 'lark-worker' }, probe, path))?.botId).toBe('ou_bot')
+    expect(await resolveFeishuBot(machine(), { cli: 'lark-cli' }, probe, path, 'worker')).toBeUndefined()
+    // The worker bot is held to the same strict-mode and identity checks as the router bot.
+    program(join(dir, 'bin', 'lark-worker'), lark({ appId: 'cli_worker', brand: 'lark', identities: { bot: { status: 'ready' } } }, 'off'))
+    await expect(resolveFeishuBot(machine(), { workerCli: 'lark-worker' }, probe, path, 'worker')).rejects
+      .toEqual(setupError('feishu', 'feishuUserIdentity', { mode: 'off' }))
+  })
 })

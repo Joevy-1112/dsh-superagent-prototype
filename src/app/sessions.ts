@@ -38,6 +38,8 @@ export interface SessionsHost {
   closing(): boolean
   /** Execution environment variables for `ticket`, rendered into its worker's system prompt. */
   environment(ticket: Ticket): Variable[]
+  /** The worker bot a dispatched child Ticket mentions, when the Feishu Source names one. */
+  workerBot?(): { name: string; botId: string } | undefined
   /** Tools to register on the main Session (`ticket === undefined`) or on `ticket`'s worker Session. */
   tools(agent: Agent, ticket?: Ticket): Tool[]
 }
@@ -277,7 +279,7 @@ export class Sessions {
         ? `\nPrivate skill directory: ${workerSkillDir(worker)} — a method you use twice or more belongs there as `
           + `<name>/SKILL.md; you alone see those drafts, and only promoted ones reach the shared library.`
         : ''
-      const roleText = current ? roleInstructions(current.role) : ''
+      const roleText = current ? roleInstructions(current.role, host.workerBot?.()) : ''
       return `[dsh-superagent prompt revision ${version.revision}]\n${composed}\n${current ? mandateInstructions(current.mandate) : ''}`
         + `${roleText ? `\n${roleText}` : ''}${privateSkills}`
     }, ...(master ? { complete: true } : {}) }))

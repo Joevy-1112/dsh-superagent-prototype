@@ -36,7 +36,9 @@ export const feishuKind: SourceKind<FeishuConfig> = {
   schema: FeishuConfigSchema,
   fields: [
     { key: 'cli', type: 'text', label: { zh: '机器人的 lark-cli', en: 'Bot lark-cli' },
-      hint: { zh: '命令名或绝对路径，指向只允许机器人身份（strict mode bot）的 lark-cli 配置；执行器以 lark-cli 调用它。保存时读取应用和机器人，然后重启 dsh-superagent。', en: 'A command name or absolute path of a lark-cli configuration that allows only the bot identity (strict mode bot); the Executor calls it as lark-cli. Saving reads the app and the bot, then restarts dsh-superagent.' } },
+      hint: { zh: '命令名或绝对路径，指向只允许机器人身份（strict mode bot）的 lark-cli 配置；它接收消息并发送确认与路由通知，执行器以 lark-cli 调用它。保存时读取应用和机器人，然后重启 dsh-superagent。', en: 'A command name or absolute path of a lark-cli configuration that allows only the bot identity (strict mode bot); it receives messages and sends acknowledgements and router notices, and the Executor calls it as lark-cli. Saving reads the app and the bot, then restarts dsh-superagent.' } },
+    { key: 'workerCli', type: 'text', label: { zh: 'Worker 机器人的 lark-cli', en: 'Worker bot lark-cli' },
+      hint: { zh: '可选：命令名或绝对路径，指向只允许 worker 机器人身份（strict mode bot）的 lark-cli 配置。设为它后，工单的回复与子工单结果通知以 worker 机器人发出，确认与路由消息仍用上面的机器人；留空则都用上面的机器人。保存时读取应用和机器人，然后重启 dsh-superagent。', en: 'Optional: a command name or absolute path of a lark-cli configuration that allows only the worker bot identity (strict mode bot). When set, a Ticket\'s replies and child-result notices go out as the worker bot while acknowledgements and router messages keep the bot above; when empty both use it. Saving reads the app and the bot, then restarts dsh-superagent.' } },
     { key: 'chats', type: 'rows', label: { zh: '接收的群', en: 'Chats' },
       hint: { zh: '“仅 @”只接收 @ 机器人的消息和已有工单的线程；“全部消息”也接收其余消息，评估可以按规则从中推断工作，需要机器人有读取全部消息的权限。', en: '"@ only" receives messages that mention the bot and Threads that have Tickets; "All" also receives the rest, from which Eval may infer work under the rules; the bot needs permission to read all messages.' },
       columns: [
@@ -122,7 +124,12 @@ export const feishuKind: SourceKind<FeishuConfig> = {
     ],
     values: ({ deployment, trigger }) => ({ DSH_SUPERAGENT_FEISHU_BOT: deployment.feishu ? deployment.feishu.name || deployment.feishu.botId : '', DSH_SUPERAGENT_FEISHU_CHAT: trigger?.source === SOURCE ? String(trigger.meta.chatId ?? '') : '' }),
   },
-  facts: (deployment): Record<string, Localized | string> => deployment?.feishu ? { cli: { zh: `当前机器人 ${deployment.feishu.name || deployment.feishu.botId}`, en: `Current bot ${deployment.feishu.name || deployment.feishu.botId}` } } : {},
+  facts: (deployment): Record<string, Localized | string> => {
+    if (!deployment?.feishu) return {}
+    const name = (bot: { name: string; botId: string }) => bot.name || bot.botId
+    return { cli: { zh: `当前机器人 ${name(deployment.feishu)}`, en: `Current bot ${name(deployment.feishu)}` },
+      ...deployment.workerFeishu ? { workerCli: { zh: `worker 机器人 ${name(deployment.workerFeishu)}`, en: `Worker bot ${name(deployment.workerFeishu)}` } } : {} }
+  },
 }
 /** Returns the Feishu Source's settings, falling back to schema defaults while the Feishu plugin is disabled. */
 export const feishuSettings = (sources: SourceRegistry): FeishuConfig => sources.instance<FeishuConfig>(SOURCE)?.config ?? FeishuConfigSchema.parse({})

@@ -46,10 +46,12 @@ The presets run with `danger-full-access` as the operator's OS user and read mes
 
    Sign in as the agent account; the last command prints its login. dsh-superagent reads the login the same way.
 
-### Feishu bot (optional)
+### Feishu bots (optional)
 
-1. Create a self-built app with the bot capability. Grant it the permissions to receive message events, read and send chat messages, and read chat members, then publish the app version.
-2. Give the bot its own `lark-cli` configuration, restricted to the bot identity, and a wrapper:
+One bot can do everything, or two bots can split the work by role. The **router/orchestrator bot** receives requests and sends acknowledgements and router notices. The optional **worker bot** sends each Ticket's replies and child-result notices as its own identity, so a person sees the worker's report as a bot separate from the router; such a reply reads `[role] ticket title → result`. Both are ordinary Feishu bots with their own `lark-cli` configuration.
+
+1. Create a self-built app with the bot capability for each bot. Grant it the permissions to receive message events, read and send chat messages, and read chat members, then publish the app version.
+2. Give each bot its own `lark-cli` configuration, restricted to the bot identity, and a wrapper:
 
    ```sh
    LARKSUITE_CLI_CONFIG_DIR="$HOME/.lark-cli-dsh-superagent" lark-cli config init --app-id <cli_…> --app-secret-stdin
@@ -60,13 +62,23 @@ The presets run with `danger-full-access` as the operator's OS user and read mes
    exec lark-cli "$@"
    EOF
    chmod +x ~/.local/bin/lark-bot
+
+   LARKSUITE_CLI_CONFIG_DIR="$HOME/.lark-cli-worker" lark-cli config init --app-id <cli_…> --app-secret-stdin
+   LARKSUITE_CLI_CONFIG_DIR="$HOME/.lark-cli-worker" lark-cli config strict-mode bot --global
+   cat > ~/.local/bin/lark-worker <<'EOF'
+   #!/bin/sh
+   export LARKSUITE_CLI_CONFIG_DIR="$HOME/.lark-cli-worker"
+   exec lark-cli "$@"
+   EOF
+   chmod +x ~/.local/bin/lark-worker
    ```
 
-   The first command reads the app secret from standard input. Use a separate configuration directory: `lark-cli` allows one profile per app id, and your personal configuration may already contain a user login for that app.
+   The first command reads the app secret from standard input. Use a separate configuration directory per bot: `lark-cli` allows one profile per app id, and your personal configuration may already contain a user login for that app.
 
-   The host refuses a CLI that can act as a user. It reads the app id, Feishu/Lark brand and bot `open_id` from the bot configuration.
+   The host refuses a CLI that can act as a user. It reads the app id, Feishu/Lark brand and bot `open_id` from each bot configuration.
 
-   Both configurations share the keychain entry for the app secret. To remove only the bot configuration, delete its directory; do not run `lark-cli config remove`, which would affect the shared secret.
+   Both configurations share the keychain entry for the app secret. To remove only one bot configuration, delete its directory; do not run `lark-cli config remove`, which would affect the shared secret.
+3. On the Feishu Source, set the router bot's wrapper as **Bot lark-cli** and, only for a second bot, the worker's wrapper as **Worker bot lark-cli**. Both bots must be members of the chats they answer in. Leaving the worker wrapper empty keeps a single-bot deployment: acknowledgements, replies and notices all go out as the router bot. Child dispatch mentions the worker bot so the worker bot receives the message; an `orchestrate` Ticket's instructions name the configured worker bot's `open_id`.
 
 ## Install
 
@@ -144,7 +156,7 @@ Check dsh-superagent: run `scripts/dsh-superagent --profile superagent status` i
 
 Setup must succeed before polling or work starts. Overview lists missing requirements and links to their settings. A settings change runs setup again. If you fix something outside the application, such as CLI authentication, choose **Check again**.
 
-1. **Sources.** Set the GitHub repository (`owner/name`) and agent CLI, for example `/home/me/.local/bin/gh-agent`. Requests normally arrive through the agent account's notifications. A new Issue or comment mentioning the account arrives on the next poll; adding a mention by editing an existing Issue body does not. Post a new comment instead. For Feishu, set the bot CLI, chats, each chat's receive-all or mentions-only mode, and whether to receive direct messages.
+1. **Sources.** Set the GitHub repository (`owner/name`) and agent CLI, for example `/home/me/.local/bin/gh-agent`. Requests normally arrive through the agent account's notifications. A new Issue or comment mentioning the account arrives on the next poll; adding a mention by editing an existing Issue body does not. Post a new comment instead. For Feishu, set the router bot's CLI, optionally the worker bot's CLI, chats, each chat's receive-all or mentions-only mode, and whether to receive direct messages.
 2. **Policy.** The two example rules can be edited or removed. Under **On each Source**, add the GitHub accounts and Feishu users who may ask for work; until a list has someone, no request can become a Ticket. With Feishu, a chat can be chosen to sync the list from, at startup and on **Sync now**.
 3. **Execution.** The directory root and a prepare command. To give each Ticket a checkout of the repository:
 
@@ -199,7 +211,7 @@ A refusal has a status and `error`, its English text:
 
 The blocks:
 
-- `source:github`, `source:feishu`: `{"enabled": true, "config": {…}}`. GitHub's config has `repository` and `cli`, and the switches `observeIssues`, `observePulls`, `observeComments` and `observeCi`, off by default, which receive every new Issue, new pull request and comment in the repository and the default branch's CI; Feishu's has `cli`, `chats` as `[{"chatId": "oc_…", "name": "…", "listen": "mentions"}]` (or `"all"`), `directMessages`, and `otherChats` as `"none"` or `"mentions"`.
+- `source:github`, `source:feishu`: `{"enabled": true, "config": {…}}`. GitHub's config has `repository` and `cli`, and the switches `observeIssues`, `observePulls`, `observeComments` and `observeCi`, off by default, which receive every new Issue, new pull request and comment in the repository and the default branch's CI; Feishu's has `cli` (the router bot), optional `workerCli` (the worker bot; replies and child-result notices go out as it, and acknowledgements and router notices as `cli`), `chats` as `[{"chatId": "oc_…", "name": "…", "listen": "mentions"}]` (or `"all"`), `directMessages`, and `otherChats` as `"none"` or `"mentions"`.
 - `policy`: `{"rules": […], "sources": {"github": {"allowed": [{"id": "<login>"}], "bots": [{"id": "dependabot[bot]"}]}, "feishu": {"allowed": [{"id": "ou_…", "name": "…"}], "syncChat": "oc_…", "admission": {"oc_…": {"unlistedAddressed": "explicit"}}}}}`. `bots` lists the bots whose messages may become inferred candidates. An `admission` row is keyed by chat id, `other` or `direct` for Feishu, and by `issues`, `pulls`, `comments` or `ci` for GitHub; an unset cell takes its default (see [002 Authorization](002-authorization.md)).
 - `eval`: `mode`, `timeoutSeconds` and `model`.
 - `executor`: `model`, `maxWorkers`, `directory`, `prepare` and `blockedCommands`. The processing pause is a setting of its own, `paused`, which `POST executor/pause` sets.
@@ -217,7 +229,7 @@ curl -s -X PUT -H 'x-orchestrator-request: 1' -H 'content-type: application/json
 
 Setup uses the DeepSeek Harness subprocess service, as worker shells do. It removes environment variables whose names contain KEY, PASSWORD, SECRET or TOKEN.
 
-Setup verifies the GitHub repository and the agent's push access, writes the worker environment, and checks that git uses only the agent credentials for github.com. A Feishu setup failure disables only the Feishu Source.
+Setup verifies the GitHub repository and the agent's push access, writes the worker environment, and checks that git uses only the agent credentials for github.com. A Feishu setup failure disables only the Feishu Source. A worker bot that fails its checks is reported as a Feishu problem too, but the Source keeps running and worker messages fall back to the router bot.
 
 A GitHub Source with no repository is **local mode**, not a setup problem: setup checks no GitHub account, the worker `gh` shim fails, and the Feishu bot is checked as usual. Its Tickets need no pull request, so an Executor that reports `ready` ends one as `completed` (see [003 Execution](003-execution.md)).
 
@@ -262,8 +274,9 @@ Setup problems appear on the overview with a link to the fix, in the panel's lan
 | `git does not read the github.com credential configuration dsh-superagent writes` | Install git 2.32 or later |
 | A Ticket fails with `The git configuration of the repository in … sets …` | Remove the named credential or `http.*.extraheader` settings from the clone's `.git/config` |
 | `… was not written by dsh-superagent` | Move the named file out of `<stateDir>/worker-bin` or `<stateDir>/worker-gitconfig`, or choose another `stateDir` |
-| `The bot lark-cli allows user identities` | Point the Feishu Source at a bot-only configuration, as in Feishu bot above |
+| `The bot lark-cli allows user identities` | Point the Feishu Source at a bot-only configuration, as in Feishu bots above |
 | `The bot lark-cli does not work.` or `The bot identity of app … is …` | Check the configuration's app id and secret |
+| Worker replies still come from the router bot | The Feishu card's **Worker bot lark-cli** is empty or its check failed; the panel's overview names the problem. Set the wrapper and save |
 | `The Feishu bot is not a member of the chat.` | Add the bot to the chat in the chat's settings; the next attempt succeeds |
 | `status` exits 2 | A part reports an error, which a restart does not fix: `errors` names each part, as listed under Management API, with its detail; each part clears its own entry once it works again |
 | `status` exits 3 | Setup waits: `setup` says what is missing, and the overview links to the setting that fixes it |

@@ -397,8 +397,9 @@ describe('parent-child state machine', () => {
       text: expect.stringContaining('reported blocked: Waiting for credentials.') })])
     expect(ticketStage(h.repo.tickets.get(parent)!).stage).toBe(stage)
     const notice = h.outbox.find(message => message.kind === 'notice' && message.ticketId === parent)
-    expect(notice).toMatchObject({ kind: 'notice', channel: { source: 'chat', address: { message: '1' } } })
-    expect(notice!.text).toContain('Waiting for credentials.')
+    expect(notice).toMatchObject({ kind: 'notice', bot: 'worker', channel: { source: 'chat', address: { message: '1' } } })
+    // A notice is the child worker's message: its role and title, then the result.
+    expect(notice!.text).toBe('[implement] Task 2 → blocked: Waiting for credentials.')
     h.tick(1)
     h.engine.report(child, { state: 'failed', summary: 'The build broke.' })
     expect(notes(h, parent, child).map(input => input.text)).toEqual([expect.stringContaining('reported blocked'),
@@ -417,6 +418,7 @@ describe('parent-child state machine', () => {
     // The ready report and the end it caused deliver one result, not two.
     expect(notes(h, parent, child)).toEqual([expect.objectContaining({ text: expect.stringContaining('The fix is done.') })])
     expect(h.outbox.filter(message => message.kind === 'notice' && message.ticketId === parent)).toHaveLength(1)
+    expect(h.outbox.find(message => message.kind === 'notice' && message.ticketId === parent)!.text).toBe('[implement] Task 2 → The fix is done.')
     expect(ticketStage(h.repo.tickets.get(parent)!).stage).not.toBe('ended')
   })
   it('gives the parent a child\'s ending, such as a person\'s stop', () => {
@@ -1254,7 +1256,7 @@ describe('replies', () => {
     expect(() => h.engine.reply({ purpose: 'answer', triggerId: '2', text: 'Yes' })).toThrow(new UserError('noAnswer'))
     h.engine.report(ticketId, { state: 'progress', summary: 'Yes', answers: '2' })
     expect(h.engine.reply({ purpose: 'answer', triggerId: '2', text: 'Yes' })).toMatchObject({ status: 'pending', reused: false })
-    expect(h.outbox.at(-1)).toMatchObject({ channel: asked.channel, text: 'Yes', kind: 'reply' })
+    expect(h.outbox.at(-1)).toMatchObject({ channel: asked.channel, text: '[implement] Fix → Yes', kind: 'reply', bot: 'worker' })
     expect(h.repo.tickets.get(ticketId)!.answers).toEqual([])
     expect(() => h.engine.reply({ purpose: 'result', ticketId, text: 'Done' })).toThrow(new UserError('notReady'))
     h.engine.report(ticketId, { state: 'progress', summary: 'asking', question: 'Which color?', askedBy: '2' })
@@ -1266,10 +1268,10 @@ describe('replies', () => {
     const attention = h.repo.tickets.get(ticketId)!.attention!
     expect(h.engine.reply({ purpose: 'attention', ticketId, question: 'Which color?', text: 'Which color?' }).id).toBe(key('attention-reply', attention.id))
     // A question goes where the message that raised it was written.
-    expect(h.outbox.at(-1)!.channel).toEqual(asked.channel)
+    expect(h.outbox.at(-1)).toMatchObject({ channel: asked.channel, text: '[implement] Fix → Which color?' })
     h.engine.report(ticketId, { state: 'ready', summary: 'Done' })
     expect(h.engine.reply({ purpose: 'result', ticketId, text: 'Done' })).toMatchObject({ status: 'pending' })
-    expect(h.outbox.at(-1)!.channel).toEqual(trigger('1').channel)
+    expect(h.outbox.at(-1)).toMatchObject({ channel: trigger('1').channel, text: '[implement] Fix → Done' })
   })
 })
 describe('ticket commands', () => {

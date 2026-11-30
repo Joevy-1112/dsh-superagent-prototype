@@ -7,7 +7,7 @@ import type { Assignment, ChannelRef, Evaluation, Follow, Mandate, PolicyEffect,
   TicketRole, Trigger, TriggerDisposition } from './model.ts'
 import type { AssessmentOutcome } from './ports.ts'
 import { EnginePart, type EngineOptions } from './part.ts'
-import type { Replies } from './replies.ts'
+import { replyLine, type Replies } from './replies.ts'
 import { canRetry } from './stage.ts'
 
 const sameChannel = (a: ChannelRef, b: ChannelRef): boolean => JSON.stringify(a) === JSON.stringify(b)
@@ -419,9 +419,10 @@ export class Tickets extends EnginePart {
   }
   /**
    * Tell a live parent Ticket what its child reported or how it ended, as a note Input its worker reads on its next turn and
-   * as a notice on the parent's own Thread, in the language of the parent's request. A child without a parent, or with an
-   * unknown or ended one, tells nobody; the result id is dated at `at`, so the report and the end it caused deliver one
-   * result. The last child to end adds a note asking the parent to report its own result, since it may now end.
+   * as a worker-bot notice on the parent's own Thread, `[role] child title → result`, in the language of the parent's request.
+   * A child without a parent, or with an unknown or ended one, tells nobody; the result id is dated at `at`, so the report
+   * and the end it caused deliver one result. The last child to end adds a note asking the parent to report its own result,
+   * since it may now end.
    */
   private childResult(child: Ticket, state: string, ended: boolean, at: string): void {
     const parentId = child.parentTicket
@@ -443,11 +444,11 @@ export class Tickets extends EnginePart {
     const request = origin?.text ?? ''
     const chinese = /\p{Script=Han}/u.test(request) && !/[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(request)
     // Keep the IM notice well under the 100-word limit, whatever the report's length.
-    const title = (child.title.replace(/\s+/g, ' ').slice(0, chinese ? 30 : 60)) || child.id
+    const label = chinese ? CHILD_STATE_ZH[state] ?? event : state
     const brief = summary.slice(0, chinese ? 40 : 100)
-    const text = chinese ? `子工单「${title}」${CHILD_STATE_ZH[state] ?? event}${brief ? `：${brief}` : ''}`
-      : `Child ticket "${title}" ${event}${brief ? `: ${brief}` : ''}`
-    this.options.outbox.send({ id: key('child-result', parentId, child.id, at), channel, kind: 'notice', ticketId: parentId, text })
+    const result = state === 'ready' ? brief || label : brief ? `${label}${chinese ? '：' : ': '}${brief}` : label
+    this.options.outbox.send({ id: key('child-result', parentId, child.id, at), channel, kind: 'notice', ticketId: parentId, bot: 'worker',
+      text: replyLine(child, result) })
   }
   /**
    * Whether a ticket's work has not finished at a close at `at`: its worker took up a person's message the ticket decides and

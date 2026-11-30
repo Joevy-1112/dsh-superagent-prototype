@@ -3,6 +3,7 @@ import { execFile } from 'node:child_process'
 import { basename } from 'node:path'
 import { promisify } from 'node:util'
 import { z } from 'zod'
+import type { OutboundBot } from '../core/index.ts'
 import type { Deployment } from '../deployment.ts'
 
 const exec = promisify(execFile)
@@ -103,11 +104,12 @@ export class Commands {
     return path ? `repos/${this.repository}/${path}` : `repos/${this.repository}`
   }
   /**
-   * Runs the Feishu bot's `lark-cli` and returns the JSON `data` payload.
+   * Runs the Feishu bot's `lark-cli` and returns the JSON `data` payload. `role` selects the bot: the worker's CLI for a
+   * worker's reply or notice, and the router/orchestrator's for everything else (and for a worker too when none is configured).
    * @throws CliError with Feishu's error code on failure (rewriting 232011 when the bot is not in the chat).
    */
-  async lark<T>(args: string[], cwd?: string): Promise<T> {
-    const bot = this.deployment.feishu
+  async lark<T>(args: string[], cwd?: string, role: OutboundBot = 'orchestrator'): Promise<T> {
+    const bot = role === 'worker' ? this.deployment.workerFeishu ?? this.deployment.feishu : this.deployment.feishu
     if (!bot) throw new Error('The Feishu Source has no working bot CLI')
     const output = await this.run(bot.cli, [...args, '--as', 'bot', '--format', 'json'], cwd)
       .catch((error: unknown) => { throw membership(error) })
