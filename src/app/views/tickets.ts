@@ -36,7 +36,12 @@ export function ticketList(host: ViewHost, stage: 'open' | TicketStage['stage'],
   const view = snapshot(host)
   const { store } = view
   const stageOf = (ticket: Ticket) => ticketStage(ticket, awaitingChildren(store.read.children(ticket.id))).stage
-  const shown = (ticket: Ticket) => stage === 'open' ? liveTicket(ticket) : stageOf(ticket) === stage
+  const shown = (ticket: Ticket) => {
+    if (stage === 'open') return liveTicket(ticket)
+    const at = stageOf(ticket)
+    // A parent held by its live children is still work in progress, so the Working filter lists it; it needs no filter of its own.
+    return stage === 'working' ? at === 'working' || at === 'children' : at === stage
+  }
   const tickets = (stage === 'ended' ? store.tickets.list() : store.tickets.open()).filter(shown).sort(newestFirst)
   const result = page(tickets, offset, limit)
   return { ...result, items: result.items.map(ticket => ticketRow(view, ticket)) }

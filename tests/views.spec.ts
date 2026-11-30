@@ -145,6 +145,9 @@ it('shows a parent Ticket waiting on a live child in the children stage, and bac
   // Every view that classifies a stage counts the parent's open children.
   expect(ticketLine(snapshot(host), store.tickets.get('p1')!)).toMatchObject({ stage: 'children' })
   expect(ticketList(host, 'children', 0, 20)).toMatchObject({ total: 1, items: [expect.objectContaining({ id: 'p1' })] })
+  // It is still work in progress, so the Working filter lists it without a filter of its own.
+  expect(ticketList(host, 'working', 0, 20)).toMatchObject({ total: 2 })
+  expect(ticketList(host, 'working', 0, 20).items).toContainEqual(expect.objectContaining({ id: 'p1', stage: 'children' }))
   expect(ticketList(host, 'person', 0, 20).total).toBe(0)
   expect(ticketDetail(host, 'p1')!.stage).toBe('children')
   // It asks no person for anything while its children run.
@@ -153,6 +156,7 @@ it('shows a parent Ticket waiting on a live child in the children stage, and bac
   store.tickets.save({ ...store.tickets.get('c1')!, ended: { at: 'e', by: 'executor', outcome: 'completed' } })
   expect(ticketLine(snapshot(host), store.tickets.get('p1')!)).toMatchObject({ stage: 'person', action: 'review' })
   expect(ticketList(host, 'person', 0, 20).total).toBe(1)
+  expect(ticketList(host, 'working', 0, 20).total).toBe(0)
   expect(ticketList(host, 'children', 0, 20).total).toBe(0)
 })
 
