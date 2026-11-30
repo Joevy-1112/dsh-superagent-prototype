@@ -50,11 +50,13 @@ interface SessionBinding { disposers: (() => void)[]; scope?: Context; skills?: 
 
 /** The agent presets Executor Sessions and the main Session are created with, which the bundle's patch defines. */
 export const WORKER_PRESET = 'dsh-superagent-worker', ROUTER_PRESET = 'dsh-superagent-router', REVIEWER_PRESET = 'dsh-superagent-reviewer'
+export const ORCHESTRATOR_PRESET = 'dsh-superagent-orchestrator'
 /**
- * The preset an Executor Session runs under for a Ticket's role. A `review` Ticket gets the read-only reviewer preset; the
- * other roles run the worker preset until they have tools of their own.
+ * The preset an Executor Session runs under for a Ticket's role. A `review` Ticket gets the read-only reviewer preset, and an
+ * `orchestrator` Ticket the preset that can dispatch child Tickets with lark-dsh-bot; the other roles run the worker preset.
  */
-export const rolePreset = (role: TicketRole | undefined): string => role === 'review' ? REVIEWER_PRESET : WORKER_PRESET
+export const rolePreset = (role: TicketRole | undefined): string =>
+  role === 'review' ? REVIEWER_PRESET : role === 'orchestrator' ? ORCHESTRATOR_PRESET : WORKER_PRESET
 declare module '@deepseek-ai/cordis' {
   interface Events {
     /** DSH's agent preset registry selected `agentPreset` for a Session. */

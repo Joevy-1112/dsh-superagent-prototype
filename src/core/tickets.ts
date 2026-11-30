@@ -20,15 +20,25 @@ const readBefore = (input: Extract<TicketInput, { kind: 'trigger' }>, until: str
   ? (input.deliveredAt && input.deliveredAt > input.at ? input.deliveredAt : input.at) <= until : !!input.readAt && input.readAt < until
 const STATUS_REQUEST = 'Report the current ticket status with orchestrator_report. This is a status-only request: do not resume implementation or perform external actions.'
 /** A bracketed role prefix a Trigger's text may start with, before any leading whitespace or punctuation, case-insensitively. */
-const ROLE_PREFIX = /^[\s\p{P}]*\[\s*(review|test|research|implement)\s*\]/iu
+const ROLE_PREFIX = /^[\s\p{P}]*\[\s*(review|test|research|implement|orchestrator)\s*\]/iu
 /**
  * The role a Trigger's text deterministically names at its start, which overrides the role an assessment proposed: a
- * `[review]`, `[test]`, `[research]` or `[implement]` prefix, case-insensitively, after leading whitespace or punctuation.
- * None when the text starts otherwise, including when a prefix appears only later in it; the first prefix wins.
+ * `[review]`, `[test]`, `[research]`, `[implement]` or `[orchestrator]` prefix, case-insensitively, after leading whitespace or
+ * punctuation. None when the text starts otherwise, including when a prefix appears only later in it; the first prefix wins.
  */
 export function triggerRole(text: string): TicketRole | undefined {
   const role = ROLE_PREFIX.exec(text)?.[1]?.toLowerCase()
   return TICKET_ROLES.find(candidate => candidate === role)
+}
+/** A bracketed parent prefix a Trigger's text may start with, before any leading whitespace or punctuation, case-insensitively. */
+const PARENT_PREFIX = /^[\s\p{P}]*\[\s*parent\s*:\s*([0-9a-f]{32})\s*\]/iu
+/**
+ * The parent Ticket a Trigger's text deterministically names at its start: a `[parent:<ticketId>]` prefix with a 32-character
+ * ticket id, case-insensitively, after leading whitespace or punctuation. None when the text starts otherwise, including when
+ * a prefix appears only later in it. The id is lowercased, the form Ticket ids are stored in.
+ */
+export function triggerParentTicket(text: string): string | undefined {
+  return PARENT_PREFIX.exec(text)?.[1]?.toLowerCase()
 }
 
 /**
@@ -51,9 +61,10 @@ export class Tickets extends EnginePart {
     // Fall back to the last trigger for Evals recorded before `primary` existed.
     const primary = this.repo.triggers.get(evaluation.primary ?? triggerIds.at(-1)!)
     const origin = { triggerId: primary?.id ?? triggerIds[0]!, triggerIds }
+    const parentTicket = triggerParentTicket(primary?.text ?? '')
     let ticket: Ticket = { id, title: outcome.title, decisionId, role: triggerRole(primary?.text ?? '') ?? outcome.role ?? 'implement',
-      ...(outcome.difficulty ? { difficulty: outcome.difficulty } : {}), mandate, channels: [], assignments: [], inputs: [], undelivered: [],
-      createdAt: at, updatedAt: at, origin }
+      ...(parentTicket ? { parentTicket } : {}), ...(outcome.difficulty ? { difficulty: outcome.difficulty } : {}), mandate, channels: [],
+      assignments: [], inputs: [], undelivered: [], createdAt: at, updatedAt: at, origin }
     for (const triggerId of triggerIds) {
       const channel = this.repo.triggers.get(triggerId)?.channel
       if (channel && !ticket.channels.some(item => sameChannel(item, channel))) ticket.channels.push(channel)
