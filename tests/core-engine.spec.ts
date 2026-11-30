@@ -429,6 +429,74 @@ describe('parent-child state machine', () => {
     expect(notes(h, parent, child)).toEqual([expect.objectContaining({ text: expect.stringContaining('ended (stopped)') })])
     expect(h.outbox.filter(message => message.kind === 'notice' && message.ticketId === parent)).toHaveLength(1)
   })
+  it('keeps a parent open when it reports ready while children are open, then releases it with a note when the last child ends', () => {
+    const h = harness()
+    const parent = dispatch(h, '1', 'supervise the work').ticketId!
+    h.settle()
+    const first = dispatch(h, '2', `[parent:${parent}] the first fix`).ticketId!
+    h.settle()
+    const second = dispatch(h, '3', `[parent:${parent}] the second fix`).ticketId!
+    h.settle()
+    const ready = { state: 'ready' as const, summary: 'Draft ready.' }
+    h.engine.report(parent, ready)
+    // The report is recorded and the Ticket stays open, waiting in the children stage.
+    expect(h.repo.tickets.get(parent)!.ended).toBeUndefined()
+    expect(runningAssignment(h.repo.tickets.get(parent)!)!.report).toMatchObject(ready)
+    expect(ticketStage(h.repo.tickets.get(parent)!, 2)).toEqual({ stage: 'children' })
+    // Its half-finished result cannot go to the Thread.
+    expect(() => h.engine.reply({ purpose: 'result', ticketId: parent, text: 'Draft ready.' })).toThrow(new UserError('notReady'))
+    // One child ends; the other still holds the parent, so there is no release note yet.
+    h.engine.report(first, { state: 'ready', summary: 'The first fix is done.' })
+    expect(notes(h, parent, first)).toEqual([expect.objectContaining({ text: expect.stringContaining('The first fix is done.') })])
+    expect(h.repo.tickets.get(parent)!.inputs.some(input => input.kind === 'note' && input.text.startsWith('Every child Ticket'))).toBe(false)
+    // The last child to end tells the parent's worker to report the Ticket's own result.
+    h.engine.report(second, { state: 'ready', summary: 'The second fix is done.' })
+    expect(h.repo.tickets.get(parent)!.inputs).toContainEqual(expect.objectContaining({ kind: 'note',
+      text: `Every child Ticket of this Ticket ended; report the Ticket's own result with orchestrator_report.` }))
+    // With no child left open, the ready report is ready to deliver again.
+    expect(h.engine.reply({ purpose: 'result', ticketId: parent, text: 'Draft ready.' })).toMatchObject({ status: 'pending' })
+    h.engine.report(parent, { state: 'ready', summary: 'Everything is done.' })
+    expect(h.repo.tickets.get(parent)!.ended).toMatchObject({ by: 'executor', outcome: 'completed' })
+  })
+  it('keeps a parent open when it reports dropped while a child is open', () => {
+    const h = harness()
+    const parent = dispatch(h, '1', 'supervise the work').ticketId!
+    h.settle()
+    const child = dispatch(h, '2', `[parent:${parent}] the actual fix`).ticketId!
+    h.settle()
+    h.engine.report(parent, { state: 'dropped', summary: 'Not worth finishing.' })
+    expect(h.repo.tickets.get(parent)!.ended).toBeUndefined()
+    expect(runningAssignment(h.repo.tickets.get(parent)!)!.report).toMatchObject({ state: 'dropped' })
+  })
+  it('asks each open child to finish without dispatching more when a person stops the parent', () => {
+    const h = harness()
+    const parent = dispatch(h, '1', 'supervise the work').ticketId!
+    h.settle()
+    const openChild = dispatch(h, '2', `[parent:${parent}] the first fix`).ticketId!
+    h.settle()
+    const endedChild = dispatch(h, '3', `[parent:${parent}] the second fix`).ticketId!
+    h.settle()
+    h.engine.report(endedChild, { state: 'ready', summary: 'Finished first.' })
+    h.engine.stopTicket(parent)
+    expect(h.repo.tickets.get(openChild)!.inputs).toContainEqual(expect.objectContaining({ kind: 'note',
+      text: `Parent ticket ${parent} ended (stopped); finish and report what you started, and dispatch no further child Tickets.` }))
+    // An ended child needs no wind-down note.
+    expect(h.repo.tickets.get(endedChild)!.inputs.some(input => input.kind === 'note' && input.text.startsWith('Parent ticket'))).toBe(false)
+  })
+  it('asks each open child to finish without dispatching more when the parent\'s Thread closed', () => {
+    const h = harness()
+    const parent = dispatch(h, '1', 'supervise the work').ticketId!
+    h.settle()
+    const child = dispatch(h, '2', `[parent:${parent}] the actual fix`).ticketId!
+    h.settle()
+    h.tick(10)
+    h.engine.report(parent, { state: 'ready', summary: 'Draft ready.' })
+    h.engine.bindThread(parent, { source: 'gh', id: 'pr-1' }, true)
+    h.engine.threadClosed({ source: 'gh', id: 'pr-1' }, 'closed', '2026-09-23T01:00:00Z')
+    expect(h.repo.tickets.get(parent)!.ended).toMatchObject({ outcome: 'closed' })
+    expect(h.repo.tickets.get(child)!.inputs).toContainEqual(expect.objectContaining({ kind: 'note',
+      text: `Parent ticket ${parent} ended (closed); finish and report what you started, and dispatch no further child Tickets.` }))
+  })
   it('tells an ended parent nothing', () => {
     const h = harness()
     const parent = dispatch(h, '1', 'supervise the work').ticketId!

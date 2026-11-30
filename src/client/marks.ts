@@ -18,6 +18,8 @@ export function ticketMark(t: T, ticket: TicketStage & Pick<TicketSummary, 'ende
     }
     case 'working': return ticket.action === 'queued' ? { label: t('stage.queued'), tone: 'neutral', dot: 'idle', icon: 'queue' }
       : { label: t('stage.working'), tone: 'info', dot: 'ongoing', icon: 'running' }
+    // A ready report held by child Tickets still running: the parent waits for them, not for a person or a new Trigger.
+    case 'children': return { label: t('stage.children'), tone: 'neutral', dot: 'ongoing', icon: 'queue' }
     default: return { label: t('stage.idle'), tone: 'neutral', dot: 'idle', icon: 'clock' }
   }
 }

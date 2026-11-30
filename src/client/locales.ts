@@ -349,6 +349,7 @@ const TEXT = {
   'stage.blocked': ['待处理受阻', 'Blocked'],
   'stage.failed': ['待处理失败', 'Failed'],
   'stage.delivery': ['输入未送达', 'Input undelivered'],
+  'stage.children': ['等待子工单', 'Waiting for children'],
   'stage.queued': ['排队中', 'Queued'],
   'stage.working': ['执行中', 'Working'],
   'stage.idle': ['等待新触发', 'Waiting for a Trigger'],

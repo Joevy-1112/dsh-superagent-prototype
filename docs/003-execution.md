@@ -10,7 +10,8 @@ Each open Ticket has one stage, determined by what it is waiting for. Read the t
 | --- | --- | --- |
 | person / delivery | Delivering an Input to the Executor Session failed; it is retried after 2 seconds, then after a delay that doubles up to a minute, and a success, a new Assignment or the Ticket's end clears it | Input undelivered |
 | person / answer | It has an Attention | Awaiting answer |
-| person / review | The latest Report is `ready` | Awaiting review |
+| person / review | The latest Report is `ready` and no child Ticket it dispatched is still open | Awaiting review |
+| children | The latest Report is `ready` and a child Ticket it dispatched is still open, so the Ticket waits for its children before it ends | Waiting for children |
 | person / blocked, failed | The latest Report is `blocked` or `failed`, and no person's message reached the Ticket since | Blocked · Failed |
 | working / queued | No Assignment, or a pending one | Queued |
 | idle | The latest Report is `waiting`, or the Assignment ended | Waiting for a Trigger |
@@ -24,9 +25,13 @@ An `idle` Ticket has finished its turn without an outstanding question. A Trigge
 
 A worker dispatches a child by posting a message that starts with `[parent:<ticketId>]` to the group, which the main Session routes as new work. The prefix on that Trigger names the parent, exactly as `[review]` and its siblings name a role. A Ticket created without one sits at `depth` 0; a child sits at its parent's `depth` plus one. The Engine refuses an accept that would create a Ticket deeper than 3: the Eval records an `ignore` Decision with the reason `childDepthExceeded`, and the main Session's route call reports the refusal instead of creating a Ticket. `budget` is a placeholder for a tree's iterations and children; this phase records nothing and enforces nothing with it.
 
-A child that reports `ready`, `blocked` or `failed`, or that ends for any reason, tells its live parent once per event: the Engine adds a note Input carrying the child's id, title, state and Report summary, so the parent's worker reads it on its next turn, and sends a notice with the same state and a short summary on the parent's Thread, in the language of the parent's request. A `ready` Report that ends the child is one event, so the parent receives one note and one notice, not two. The parent's own stage does not change. A child whose parent is unknown or has ended tells nobody.
+A child that reports `ready`, `blocked` or `failed`, or that ends for any reason, tells its live parent once per event: the Engine adds a note Input carrying the child's id, title, state and Report summary, so the parent's worker reads it on its next turn, and sends a notice with the same state and a short summary on the parent's Thread, in the language of the parent's request. A `ready` Report that ends the child is one event, so the parent receives one note and one notice, not two. A child whose parent is unknown or has ended tells nobody.
 
-A parent's card and detail list its live children with the states their own cards show; ended children are left out. The parent's state stays the one its own Reports give it.
+A parent with a child still open does not end on its own `ready` or `dropped` Report: the Report is recorded, and the Ticket stays open in the `children` stage rather than asking a person to review a partial result. Its `result` reply is refused as not ready, so a partial result never goes to the Thread. When the last child ends, the Engine adds a note Input asking the parent's worker to report the Ticket's own result, which wakes an idle worker; that report then ends the parent as usual.
+
+A parent a person stops, or that ends because a Thread it followed closed, ends even with children still open. Each open child then gets a note Input naming the parent and its outcome, asking it to finish and report what it started and to dispatch no further child Tickets.
+
+A parent's card and detail list its live children with the states their own cards show; ended children are left out. The parent's state is `children` once its latest Report is `ready` while a live child remains, and otherwise the one its own Reports give it.
 
 ## The Executor
 

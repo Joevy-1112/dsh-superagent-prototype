@@ -68,7 +68,9 @@ export class Replies extends EnginePart {
       : trigger ? this.repo.tickets.list().find(item => this.reaches(item, trigger)) : undefined
     if (request.purpose === 'result') {
       const outcome = ticket && ticketOutcome(ticket)
-      const reported = !!ticket && liveTicket(ticket) && latestAssignment(ticket)?.report?.state === 'ready'
+      // A live ticket whose child Tickets are still open is not ready: its own result would leave them out.
+      const awaiting = !!ticket && this.repo.tickets.open().some(child => child.parentTicket === ticket.id)
+      const reported = !!ticket && liveTicket(ticket) && !awaiting && latestAssignment(ticket)?.report?.state === 'ready'
       const ready = outcome === 'merged' || outcome === 'completed' || outcome === 'dropped' || reported
       if (!ticket || !ready) throw new UserError('notReady')
     }

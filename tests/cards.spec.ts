@@ -171,18 +171,20 @@ it('shows a ticket card\'s state from a closed set: the open ticket\'s stage, th
   expect(ticketCard(ticket)).not.toHaveProperty('attention')
   expect(ticketCard({ ...ticket, attention: { id: 'q', question: 'Desktop too?' } })).toMatchObject({ attention: { question: 'Desktop too?' } })
 })
-it('marks a ticket card and detail with its live children and their states, without changing its own state', () => {
+it('marks a ticket card and detail with its live children and their states, waiting in children while one is open', () => {
   const child: Ticket = { ...ticket, id: 'ticket-2', title: 'Child fix', decisionId: 'd2', parentTicket: 'ticket-1', depth: 1,
     assignments: [{ id: 'a2', state: 'running', createdAt: '2026-09-09T00:00:00Z', startedAt: '2026-09-09T00:00:00Z',
       report: { state: 'progress', summary: 'Working.', at: '' } }] }
   const done: Ticket = { ...child, id: 'ticket-3', ended: { at: 'e', by: 'executor', outcome: 'completed' } }
-  const card = ticketCard(ticket, [child, done])
-  expect(card).toMatchObject({ state: 'person/review', children: [{ ticket_id: 'ticket-2', state: 'working' }] })
-  // The children carry their own states; the parent's stage is what its own report made it.
-  expect(card.state).toBe(ticketCard(ticket).state)
+  // A ready parent with a live child waits for it: its own card says children, and the child carries its own state.
+  expect(ticketCard(ticket, [child, done])).toMatchObject({ state: 'children', children: [{ ticket_id: 'ticket-2', state: 'working' }] })
+  expect(ticketCard(ticket, [child])).toMatchObject({ state: 'children' })
+  expect(TICKET_STATES).toContain(ticketCard(ticket, [child]).state)
+  // Once every child ended, the parent's own ready report stands as review.
+  expect(ticketCard(ticket, [done])).toMatchObject({ state: 'person/review' })
   expect(ticketCard(ticket)).not.toHaveProperty('children')
   expect(ticketCard(ticket, [done])).not.toHaveProperty('children')
-  expect(ticketDetails(ticket, [], [], false, [child])).toMatchObject({ state: 'person/review',
+  expect(ticketDetails(ticket, [], [], false, [child])).toMatchObject({ state: 'children',
     children: [{ ticket_id: 'ticket-2', state: 'working' }] })
 })
 it('shows a decision with snake_case keys and a reference to its details', () => {

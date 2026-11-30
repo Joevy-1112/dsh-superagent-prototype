@@ -19,7 +19,7 @@ import { feishuLink } from '../src/sources/feishu-channel.ts'
 import { feishuChannel, feishuTriggerId } from '../src/sources/feishu-trigger.ts'
 import { githubLink } from '../src/sources/github-channel.ts'
 import { githubChannel } from '../src/sources/github-trigger.ts'
-import { followupOwners, type ChannelRef } from '../src/core/index.ts'
+import { followupOwners, type ChannelRef, type Ticket } from '../src/core/index.ts'
 
 let directory: string
 let store: Store
@@ -131,6 +131,29 @@ it('follows the Ticket\'s stage: a blocked Ticket a person answered since is wor
   expect(answered).toMatchObject({ stage: 'working', actions: { retry: false } })
   expect(answered).not.toHaveProperty('note')
   expect(ticketDetail(host, 't1')!.assignments[0]).not.toHaveProperty('turnEndedAt')
+})
+
+it('shows a parent Ticket waiting on a live child in the children stage, and back in review once every child ended', () => {
+  const host = views()
+  const base = (id: string, overrides: Partial<Ticket> = {}): Ticket => ({ id, title: id, decisionId: 'd', channels: [], undelivered: [],
+    createdAt: at, updatedAt: at,
+    mandate: { strength: 'explicit', policyVersion: 'v', basis: { via: 'listed' }, actor: { source: 'feishu', id: 'ou_alice' }, scope: '' },
+    origin: { triggerId: 'e0', triggerIds: ['e0'] }, inputs: [], assignments: [], ...overrides })
+  const ready = { state: 'ready' as const, summary: 'Draft ready.', at }
+  store.tickets.save(base('p1', { title: 'Parent', assignments: [{ id: 'a1', state: 'running', createdAt: at, startedAt: at, report: ready }] }))
+  store.tickets.save(base('c1', { title: 'Child', parentTicket: 'p1', depth: 1 }))
+  // Every view that classifies a stage counts the parent's open children.
+  expect(ticketLine(snapshot(host), store.tickets.get('p1')!)).toMatchObject({ stage: 'children' })
+  expect(ticketList(host, 'children', 0, 20)).toMatchObject({ total: 1, items: [expect.objectContaining({ id: 'p1' })] })
+  expect(ticketList(host, 'person', 0, 20).total).toBe(0)
+  expect(ticketDetail(host, 'p1')!.stage).toBe('children')
+  // It asks no person for anything while its children run.
+  expect(overview(host, {}, 'v1', { running: 0, queued: 0 }).person).toEqual([])
+  // Once the last child ended, the ready report is awaiting review again.
+  store.tickets.save({ ...store.tickets.get('c1')!, ended: { at: 'e', by: 'executor', outcome: 'completed' } })
+  expect(ticketLine(snapshot(host), store.tickets.get('p1')!)).toMatchObject({ stage: 'person', action: 'review' })
+  expect(ticketList(host, 'person', 0, 20).total).toBe(1)
+  expect(ticketList(host, 'children', 0, 20).total).toBe(0)
 })
 
 it('does not show a follow-up that reached a ticket as waiting for an Eval, though an older version queued it', () => {
