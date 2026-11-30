@@ -8,7 +8,7 @@ import { feishuChatLink } from './feishu-channel.ts'
 import type { FeishuBot } from '../deployment.ts'
 import { validItems, type Tally } from '../infra/commands.ts'
 import { readFeishu, type FeishuRef } from './feishu-read.ts'
-import { feishuRef, feishuTime, feishuTrigger, HistoricalMessageSchema, historyEvent, HistoryPageSchema, SOURCE, topicEvent }
+import { botSender, feishuRef, feishuTime, feishuTrigger, HistoricalMessageSchema, historyEvent, HistoryPageSchema, openIdFrom, SOURCE, topicEvent }
   from './feishu-trigger.ts'
 import { health, type SourceContext } from './host.ts'
 import { KV } from '../kv.ts'
@@ -22,6 +22,27 @@ const bot = (ctx: SourceContext): FeishuBot => {
   const resolved = ctx.deployment.feishu
   if (!resolved) throw new Error('The Feishu Source has no working bot CLI')
   return resolved
+}
+const BotMessagesSchema = z.looseObject({ messages: z.array(z.looseObject({ message_id: z.string(),
+  sender: z.looseObject({ open_bot_id: z.string().optional() }).optional() })) })
+/**
+ * Resolves a bot sender's open_id, which a Feishu mention needs: the event's own open_id, the sender open_id, the cached
+ * value for its app, or a read of the message's sender. A read's result is cached; a failed read leaves the mention off.
+ */
+export async function resolveBotOpenId(ctx: SourceContext, event: unknown): Promise<string | undefined> {
+  const sender = botSender(event)
+  if (!sender) return undefined
+  const known = openIdFrom(sender.openId) ?? openIdFrom(sender.appId)
+  if (known) return known
+  const cached = ctx.state.get(KV.feishu.botOpenId(sender.appId))
+  if (cached) return cached
+  try {
+    const result = BotMessagesSchema.parse(await ctx.commands.lark(['im', '+messages-mget', '--message-ids', sender.messageId, '--no-reactions']))
+    const found = openIdFrom(result.messages.find(message => message.message_id === sender.messageId)?.sender?.open_bot_id)
+    if (!found) return undefined
+    ctx.state.set(KV.feishu.botOpenId(sender.appId), found)
+    return found
+  } catch { return undefined }
 }
 async function receive(ctx: SourceContext, trigger: Trigger): Promise<void> {
   await ctx.receive(trigger)
@@ -91,7 +112,8 @@ async function consume(ctx: SourceContext, signal: AbortSignal): Promise<void> {
   stdout.on('line', (line: string) => {
     chain = chain.then(async () => {
       if (line.length > 1_048_576) throw new Error('Feishu event exceeds 1 MiB')
-      const trigger = feishuTrigger(JSON.parse(line), bot(ctx).botId, bot(ctx).appId)
+      const event = JSON.parse(line)
+      const trigger = feishuTrigger(event, bot(ctx).botId, bot(ctx).appId, await resolveBotOpenId(ctx, event))
       // Events already read when the Source is disabled are dropped; the consumer stops shortly after.
       if (!trigger || !enabled(ctx)) return
       const chats = ctx.state.get(KV.feishu.chats) ?? {}
@@ -189,7 +211,8 @@ export async function backfillChat(ctx: SourceContext, chatId: string, direct: b
         if (message.deleted) continue
         const at = feishuTime(message.create_time)
         if (message.thread_id && !(Date.parse(topics[message.thread_id] ?? '') >= Date.parse(at))) topics[message.thread_id] = at
-        const trigger = feishuTrigger(historyEvent(message, chatId, direct), bot(ctx).botId, bot(ctx).appId)
+        const event = historyEvent(message, chatId, direct)
+        const trigger = feishuTrigger(event, bot(ctx).botId, bot(ctx).appId, await resolveBotOpenId(ctx, event))
         if (trigger) await receive(ctx, trigger)
       }
       const stuck = result.has_more && (!result.page_token || pages.has(result.page_token))
@@ -258,7 +281,8 @@ async function pollThread(ctx: SourceContext, thread: Thread, signal?: AbortSign
     const { botId, appId } = bot(ctx)
     for (const message of result.messages.filter(item => !known.has(item.message_id) && !item.deleted).reverse()) {
       if (signal?.aborted) return
-      const trigger = feishuTrigger(topicEvent(message, ref.chatId, direct, root), botId, appId)
+      const event = topicEvent(message, ref.chatId, direct, root)
+      const trigger = feishuTrigger(event, botId, appId, await resolveBotOpenId(ctx, event))
       // Ignore messages older than the thread subscription on initial poll.
       if (!trigger || (!initialized && Date.parse(trigger.at) < since)) continue
       await receive(ctx, trigger)

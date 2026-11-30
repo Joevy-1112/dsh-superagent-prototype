@@ -1728,6 +1728,40 @@ it('records the role and difficulty an accept names, and runs a review Ticket un
   expect(after.find(options => options.sessionId === plain.sessionId)).toMatchObject({ agentPreset: 'dsh-superagent-worker' })
 })
 
+it('runs an orchestrate Ticket under the orchestrator preset, including one a [hard] trigger selects', async () => {
+  const trigger = feishu('63', '@bot 编排这个多步任务')
+  await receive(trigger)
+  const routed = await route({ kind: 'accept', trigger_id: trigger.id, title: '编排多步任务', worktree_name: 'orchestrate-task',
+    acknowledgement: '收到，编排这个任务。', role: 'orchestrate' })
+  const ticket = runtime.store.tickets.get((routed.ticket as { ticket_id: string }).ticket_id)!
+  expect(ticket.role).toBe('orchestrate')
+  expect(sections.get(`worker-${ticket.id}`)!.text({})).toContain('role is orchestrate')
+  const created = controller.create.mock.calls.map(([options]) => options as { sessionId: string; agentPreset: string })
+  expect(created.find(options => options.sessionId === `worker-${ticket.id}`)).toMatchObject({ agentPreset: 'dsh-superagent-orchestrator' })
+  // A [hard] prefix names the role deterministically, even when the accept names no role.
+  const hard = feishu('66', '[hard] 编排这个多步任务')
+  await receive(hard)
+  const hardRouted = await route({ kind: 'accept', trigger_id: hard.id, title: '硬任务编排', worktree_name: 'hard-orchestrate',
+    acknowledgement: '收到，编排这个任务。' })
+  const hardTicket = runtime.store.tickets.get((hardRouted.ticket as { ticket_id: string }).ticket_id)!
+  expect(hardTicket.role).toBe('orchestrate')
+  const after = controller.create.mock.calls.map(([options]) => options as { sessionId: string; agentPreset: string })
+  expect(after.find(options => options.sessionId === `worker-${hardTicket.id}`)).toMatchObject({ agentPreset: 'dsh-superagent-orchestrator' })
+})
+
+it('links a child Ticket to the parent its starting Trigger names', async () => {
+  const parent = '0123456789abcdef0123456789abcdef'
+  const trigger = feishu('64', `[parent:${parent}] 子任务：修设置页`)
+  await receive(trigger)
+  const routed = await route({ kind: 'accept', trigger_id: trigger.id, title: '子任务', worktree_name: 'child-settings',
+    acknowledgement: '收到，派发子任务。' })
+  const ticket = runtime.store.tickets.get((routed.ticket as { ticket_id: string }).ticket_id)!
+  expect(ticket.parentTicket).toBe(parent)
+  // A request without the prefix is a top-level Ticket.
+  const plain = await acceptedTicket(feishu('65', '@bot 修设置页'))
+  expect(plain.ticket).not.toHaveProperty('parentTicket')
+})
+
 it('restores the reviewer preset for a review Ticket a person switched before its first turn', async () => {
   const trigger = feishu('62', '@bot 审查一下')
   await receive(trigger)

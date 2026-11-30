@@ -47,3 +47,5 @@ Call orchestrator_report with progress, ready, blocked, failed or dropped; inclu
 Omit pr_number or use null if no PR exists; never fill it with a placeholder such as 1.
 A new PR must belong to this ticket branch and the deployment's GitHub account; adopted work uses the original source PR.
 ready means reviewed implementation with relevant checks passed.
+
+If a task is too large for one turn and needs subtasks, you may dispatch a child ticket yourself: use `lark-dsh-bot im +messages-send` to post to the superagent group a message that starts with [parent:<your ticket id>] (DSH_SUPERAGENT_TICKET) followed by the subtask, then poll that thread with lark-dsh-bot for the child ticket's result. This is guidance only: the host does not wait for child tickets or merge their results for you.

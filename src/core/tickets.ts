@@ -1,7 +1,8 @@
 /** Tickets: their lifecycle from an accept to their end, their Subscriptions and their Inputs. */
 import { key } from './ids.ts'
 import { UserError } from './errors.ts'
-import { latestAssignment, latestReport, liveTicket, readUntil, runningAssignment, settled, TICKET_ROLES, threadKey, waitsForPerson } from './model.ts'
+import { childDepth, latestAssignment, latestReport, liveTicket, readUntil, runningAssignment, settled, TICKET_ROLES, threadKey,
+  waitsForPerson } from './model.ts'
 import type { Assignment, ChannelRef, Evaluation, Follow, Mandate, PolicyEffect, ThreadRef, Ticket, TicketEndBy, TicketInput, TicketOutcome,
   TicketRole, Trigger, TriggerDisposition } from './model.ts'
 import type { AssessmentOutcome } from './ports.ts'
@@ -19,16 +20,34 @@ export const automatic = (input: TicketInput | undefined): boolean => input?.kin
 const readBefore = (input: Extract<TicketInput, { kind: 'trigger' }>, until: string): boolean => input.readAt === undefined
   ? (input.deliveredAt && input.deliveredAt > input.at ? input.deliveredAt : input.at) <= until : !!input.readAt && input.readAt < until
 const STATUS_REQUEST = 'Report the current ticket status with orchestrator_report. This is a status-only request: do not resume implementation or perform external actions.'
-/** A bracketed role prefix a Trigger's text may start with, before any leading whitespace or punctuation, case-insensitively. */
-const ROLE_PREFIX = /^[\s\p{P}]*\[\s*(review|test|research|implement)\s*\]/iu
+/** A child result's word on its parent's Thread, in the language of the parent's request. */
+const CHILD_STATE_ZH: Record<string, string> = { ready: '结果已就绪', blocked: '被阻塞', failed: '失败', completed: '已完成', merged: '已合并',
+  closed: '已关闭', dropped: '已放弃', stopped: '已停止' }
+/**
+ * A bracketed role prefix a Trigger's text may start with, before any leading whitespace or punctuation, case-insensitively.
+ * `[hard]` names the orchestrate role, which splits a hard request into child Tickets.
+ */
+const ROLE_PREFIX = /^[\s\p{P}]*\[\s*(review|test|research|implement|orchestrate|hard)\s*\]/iu
 /**
  * The role a Trigger's text deterministically names at its start, which overrides the role an assessment proposed: a
- * `[review]`, `[test]`, `[research]` or `[implement]` prefix, case-insensitively, after leading whitespace or punctuation.
- * None when the text starts otherwise, including when a prefix appears only later in it; the first prefix wins.
+ * `[review]`, `[test]`, `[research]`, `[implement]` or `[orchestrate]` prefix, or `[hard]` for `orchestrate`, case-insensitively,
+ * after leading whitespace or punctuation. None when the text starts otherwise, including when a prefix appears only later in it;
+ * the first prefix wins.
  */
 export function triggerRole(text: string): TicketRole | undefined {
   const role = ROLE_PREFIX.exec(text)?.[1]?.toLowerCase()
+  if (role === 'hard') return 'orchestrate'
   return TICKET_ROLES.find(candidate => candidate === role)
+}
+/** A bracketed parent prefix a Trigger's text may start with, before any leading whitespace or punctuation, case-insensitively. */
+const PARENT_PREFIX = /^[\s\p{P}]*\[\s*parent\s*:\s*([0-9a-f]{32})\s*\]/iu
+/**
+ * The parent Ticket a Trigger's text deterministically names at its start: a `[parent:<ticketId>]` prefix with a 32-character
+ * ticket id, case-insensitively, after leading whitespace or punctuation. None when the text starts otherwise, including when
+ * a prefix appears only later in it. The id is lowercased, the form Ticket ids are stored in.
+ */
+export function triggerParentTicket(text: string): string | undefined {
+  return PARENT_PREFIX.exec(text)?.[1]?.toLowerCase()
 }
 
 /**
@@ -51,9 +70,11 @@ export class Tickets extends EnginePart {
     // Fall back to the last trigger for Evals recorded before `primary` existed.
     const primary = this.repo.triggers.get(evaluation.primary ?? triggerIds.at(-1)!)
     const origin = { triggerId: primary?.id ?? triggerIds[0]!, triggerIds }
+    const parentTicket = triggerParentTicket(primary?.text ?? '')
+    const depth = childDepth(parentTicket, parentTicket ? this.repo.tickets.get(parentTicket) : undefined)
     let ticket: Ticket = { id, title: outcome.title, decisionId, role: triggerRole(primary?.text ?? '') ?? outcome.role ?? 'implement',
-      ...(outcome.difficulty ? { difficulty: outcome.difficulty } : {}), mandate, channels: [], assignments: [], inputs: [], undelivered: [],
-      createdAt: at, updatedAt: at, origin }
+      depth, ...(parentTicket ? { parentTicket } : {}), ...(outcome.difficulty ? { difficulty: outcome.difficulty } : {}), mandate, channels: [],
+      assignments: [], inputs: [], undelivered: [], createdAt: at, updatedAt: at, origin }
     for (const triggerId of triggerIds) {
       const channel = this.repo.triggers.get(triggerId)?.channel
       if (channel && !ticket.channels.some(item => sameChannel(item, channel))) ticket.channels.push(channel)
@@ -371,7 +392,42 @@ export class Tickets extends EnginePart {
     this.repo.tickets.save(ticket)
     this.letGo(ticketId, waiting, left)
     this.emit('ticket.ended', { ticketId, by, outcome, ...why })
+    this.childResult(ticket, outcome, true, at)
     for (const assignment of stopping) this.options.executor.stop(ticket, assignment, reason ?? outcome)
+  }
+  /**
+   * Give a child's parent the result a report finished with, when that report is `ready`, `blocked` or `failed`. A `ready`
+   * report that ends the child tells it once, since the end is dated at the same moment (see `childResult`).
+   */
+  childReported(ticketId: string, state: 'ready' | 'blocked' | 'failed', at: string): void {
+    this.childResult(this.require(ticketId), state, false, at)
+  }
+  /**
+   * Tell a live parent Ticket what its child reported or how it ended, as a note Input its worker reads on its next turn and
+   * as a notice on the parent's own Thread, in the language of the parent's request. The parent's own stage does not change.
+   * A child without a parent, or with an unknown or ended one, tells nobody; the result id is dated at `at`, so the report
+   * and the end it caused deliver one result.
+   */
+  private childResult(child: Ticket, state: string, ended: boolean, at: string): void {
+    const parentId = child.parentTicket
+    if (!parentId) return
+    const parent = this.repo.tickets.get(parentId)
+    if (!parent || !liveTicket(parent)) return
+    const summary = (latestReport(child)?.summary ?? '').replace(/\s+/g, ' ').trim()
+    const event = ended ? `ended (${state})` : `reported ${state}`
+    this.addInput(parent, { id: key('input', parentId, 'child', child.id, at), kind: 'note', at,
+      text: `Child ticket ${child.id} "${child.title}" ${event}${summary ? `: ${summary.slice(0, 600)}` : ''}` })
+    const origin = this.source(parent)
+    const channel = (origin ? this.channelFor(origin) : undefined) ?? parent.channels[0]
+    if (!channel) return
+    const request = origin?.text ?? ''
+    const chinese = /\p{Script=Han}/u.test(request) && !/[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(request)
+    // Keep the IM notice well under the 100-word limit, whatever the report's length.
+    const title = (child.title.replace(/\s+/g, ' ').slice(0, chinese ? 30 : 60)) || child.id
+    const brief = summary.slice(0, chinese ? 40 : 100)
+    const text = chinese ? `子工单「${title}」${CHILD_STATE_ZH[state] ?? event}${brief ? `：${brief}` : ''}`
+      : `Child ticket "${title}" ${event}${brief ? `: ${brief}` : ''}`
+    this.options.outbox.send({ id: key('child-result', parentId, child.id, at), channel, kind: 'notice', ticketId: parentId, text })
   }
   /**
    * Whether a ticket's work has not finished at a close at `at`: its worker took up a person's message the ticket decides and

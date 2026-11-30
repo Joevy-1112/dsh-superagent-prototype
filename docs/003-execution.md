@@ -20,11 +20,19 @@ A `person` stage means the Ticket cannot continue without human input. A new hum
 
 An `idle` Ticket has finished its turn without an outstanding question. A Trigger on a subscribed Thread can continue it.
 
+## Parent and child Tickets
+
+A worker dispatches a child by posting a message that starts with `[parent:<ticketId>]` to the group, which the main Session routes as new work. The prefix on that Trigger names the parent, exactly as `[review]` and its siblings name a role. A Ticket created without one sits at `depth` 0; a child sits at its parent's `depth` plus one. The Engine refuses an accept that would create a Ticket deeper than 3: the Eval records an `ignore` Decision with the reason `childDepthExceeded`, and the main Session's route call reports the refusal instead of creating a Ticket. `budget` is a placeholder for a tree's iterations and children; this phase records nothing and enforces nothing with it.
+
+A child that reports `ready`, `blocked` or `failed`, or that ends for any reason, tells its live parent once per event: the Engine adds a note Input carrying the child's id, title, state and Report summary, so the parent's worker reads it on its next turn, and sends a notice with the same state and a short summary on the parent's Thread, in the language of the parent's request. A `ready` Report that ends the child is one event, so the parent receives one note and one notice, not two. The parent's own stage does not change. A child whose parent is unknown or has ended tells nobody.
+
+A parent's card and detail list its live children with the states their own cards show; ended children are left out. The parent's state stays the one its own Reports give it.
+
 ## The Executor
 
 Each Ticket gets an Executor Session named `worker-<ticket id>` and a directory named after the Ticket's short name. Directories are created under the configured execution root, which defaults to `<stateDir>/work`.
 
-Executor Sessions run commands without approval as the operator's OS user. Their agent preset follows the Ticket's role: `implement` (the default), `test` and `research` use `dsh-superagent-worker`, which contains the tools needed for work and moves foreground shell commands to background jobs after 5 seconds. A `review` Ticket uses `dsh-superagent-reviewer`, the same shell and job limits without the write and edit tools, subagents or web access, and a reviewer prompt; it reports findings instead of changing the work it assesses. Either preset lets a worker receive new messages at the next step instead of waiting for a long command to finish.
+Executor Sessions run commands without approval as the operator's OS user. Their agent preset follows the Ticket's role: `implement` (the default), `test` and `research` use `dsh-superagent-worker`, which contains the tools needed for work and moves foreground shell commands to background jobs after 5 seconds. A `review` Ticket uses `dsh-superagent-reviewer`, the same shell and job limits without the write and edit tools, subagents or web access, and a reviewer prompt; it reports findings instead of changing the work it assesses. An `orchestrate` Ticket uses `dsh-superagent-orchestrator`, which keeps the reviewer's read-only file tools and the worker's shell and job limits, and carries the `lark-dsh-bot` CLI for dispatching child Tickets. Each preset lets a worker receive new messages at the next step instead of waiting for a long command to finish.
 
 The main Session uses `dsh-superagent-router`, with the same 5-second shell and job-wait limits and a smaller tool set for routing. Sessions retain the preset selected at creation. Worker subagents use DeepSeek Harness's `standard` preset.
 
@@ -187,6 +195,8 @@ A message is dropped only when its Source no longer listens to the conversation,
 The Sources answer that for a deleted Issue or a locked conversation on GitHub, and for a recalled message or one Feishu no longer finds on Feishu.
 
 A reply to a review comment that no longer exists goes to the pull request's conversation instead.
+
+A Feishu reply to a message a bot wrote mentions that bot, because Feishu delivers a bot only the messages that mention it; a person's message is not mentioned, and one whose bot open_id is unknown goes without a mention.
 
 A dropped message keeps its record, with when and why it was dropped and the Ticket it was for, so it is never queued again; a dropped acknowledgement reads as dropped, not sent.
 ### Pause processing

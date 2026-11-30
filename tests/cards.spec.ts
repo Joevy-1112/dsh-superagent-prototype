@@ -171,6 +171,20 @@ it('shows a ticket card\'s state from a closed set: the open ticket\'s stage, th
   expect(ticketCard(ticket)).not.toHaveProperty('attention')
   expect(ticketCard({ ...ticket, attention: { id: 'q', question: 'Desktop too?' } })).toMatchObject({ attention: { question: 'Desktop too?' } })
 })
+it('marks a ticket card and detail with its live children and their states, without changing its own state', () => {
+  const child: Ticket = { ...ticket, id: 'ticket-2', title: 'Child fix', decisionId: 'd2', parentTicket: 'ticket-1', depth: 1,
+    assignments: [{ id: 'a2', state: 'running', createdAt: '2026-09-09T00:00:00Z', startedAt: '2026-09-09T00:00:00Z',
+      report: { state: 'progress', summary: 'Working.', at: '' } }] }
+  const done: Ticket = { ...child, id: 'ticket-3', ended: { at: 'e', by: 'executor', outcome: 'completed' } }
+  const card = ticketCard(ticket, [child, done])
+  expect(card).toMatchObject({ state: 'person/review', children: [{ ticket_id: 'ticket-2', state: 'working' }] })
+  // The children carry their own states; the parent's stage is what its own report made it.
+  expect(card.state).toBe(ticketCard(ticket).state)
+  expect(ticketCard(ticket)).not.toHaveProperty('children')
+  expect(ticketCard(ticket, [done])).not.toHaveProperty('children')
+  expect(ticketDetails(ticket, [], [], false, [child])).toMatchObject({ state: 'person/review',
+    children: [{ ticket_id: 'ticket-2', state: 'working' }] })
+})
 it('shows a decision with snake_case keys and a reference to its details', () => {
   const decision: Decision = { id: 'd1', evalId: 'e1', threadKey: 'github:42', triggerIds: ['request-1'], policyVersion: 'v1', at: 'a', kind: 'accept', reason: [said('r')],
     strength: 'explicit', ticketId: 'ticket-1', audit: { matches: [] } }

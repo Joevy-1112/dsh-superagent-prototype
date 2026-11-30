@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
-import { Engine, MemoryRepositories, UserError, followupOwners, key, runningAssignment, ticketOutcome, ticketStage,
+import { Engine, MemoryRepositories, UserError, followupOwners, key, reasonText, runningAssignment, ticketOutcome, ticketStage,
   waitsForPerson } from '../src/core/index.ts'
 import type { Assessor, Assignment, Candidate, EngineOptions, Executor, OutboundMessage, Outcome, Policy, Ticket, TicketRole, Trigger } from '../src/core/index.ts'
-import { triggerRole } from '../src/core/tickets.ts'
+import { triggerParentTicket, triggerRole } from '../src/core/tickets.ts'
 
 const member = { source: 'chat', id: 'alice' }
 const guest = { source: 'chat', id: 'guest' }
@@ -293,6 +293,8 @@ describe('trigger role prefixes', () => {
     expect(triggerRole('  [TeSt] 跑一遍')).toBe('test')
     expect(triggerRole('，[RESEARCH] 调研')).toBe('research')
     expect(triggerRole('。[Implement] 实现')).toBe('implement')
+    expect(triggerRole('[orchestrate] 编排')).toBe('orchestrate')
+    expect(triggerRole('[HARD] 拿下这个多步任务')).toBe('orchestrate')
     expect(triggerRole('[ review ] 审查')).toBe('review')
   })
   it('takes the first of several prefixes, and none from a prefix that does not start the text', () => {
@@ -315,9 +317,128 @@ describe('trigger role prefixes', () => {
     }
     expect(ticket('[test] 补充用例', 'review').role).toBe('test')
     expect(ticket('[review] [test] 审查并补充用例', 'implement').role).toBe('review')
+    expect(ticket('[orchestrate] 编排这个任务', 'implement').role).toBe('orchestrate')
+    expect(ticket('[hard] 编排这个任务', 'implement').role).toBe('orchestrate')
     expect(ticket('补充用例', 'review').role).toBe('review')
     expect(ticket('补充用例').role).toBe('implement')
     expect(ticket('请 [test] 补充用例', 'review').role).toBe('review')
+  })
+})
+describe('trigger parent prefixes', () => {
+  const parent = '0123456789abcdef0123456789abcdef'
+  it('reads a bracketed parent prefix at the start, ignoring case and leading whitespace or punctuation', () => {
+    expect(triggerParentTicket(`[parent:${parent}] 子任务`)).toBe(parent)
+    expect(triggerParentTicket(`  [ Parent : ${parent.toUpperCase()} ] 子任务`)).toBe(parent)
+    expect(triggerParentTicket(`，[parent:${parent}] 子任务`)).toBe(parent)
+  })
+  it('reads none from a prefix that does not start the text, is malformed, or names no ticket id', () => {
+    expect(triggerParentTicket(`请 [parent:${parent}] 一下`)).toBeUndefined()
+    expect(triggerParentTicket(`@bot [parent:${parent}] 一下`)).toBeUndefined()
+    expect(triggerParentTicket(`[parent:${parent.slice(0, 31)}] 子任务`)).toBeUndefined()
+    expect(triggerParentTicket('[parent:not-a-ticket-id] 子任务')).toBeUndefined()
+    expect(triggerParentTicket('任务')).toBeUndefined()
+  })
+  it('records the parent the starting Trigger names, and leaves it unset otherwise', () => {
+    /** Accepts `text` and returns its Ticket. */
+    const ticket = (text: string): Ticket => {
+      const h = harness()
+      h.engine.receive(trigger('1', { text })); h.pump()
+      const decision = h.decide(h.requests.at(-1)!, { kind: 'accept', title: 'Child', scope: 'small', reason: 'requested' })
+      h.settle()
+      return h.repo.tickets.get(decision.ticketId!)!
+    }
+    expect(ticket(`[parent:${parent}] 子任务`).parentTicket).toBe(parent)
+    expect(ticket('子任务')).not.toHaveProperty('parentTicket')
+    expect(ticket(`请 [parent:${parent}] 子任务`)).not.toHaveProperty('parentTicket')
+  })
+})
+describe('parent-child state machine', () => {
+  /** Accept `text` on its own Thread and return the Decision. */
+  const dispatch = (h: ReturnType<typeof harness>, id: string, text: string) => {
+    h.engine.receive(trigger(id, { text, threads: [{ source: 'chat', id: `t${id}` }] })); h.pump()
+    return h.decide(h.requests.at(-1)!, { kind: 'accept', title: `Task ${id}`, scope: 'small', reason: 'requested' })
+  }
+  /** A Ticket's notes about a child. */
+  const notes = (h: ReturnType<typeof harness>, parent: string, child: string) => h.repo.tickets.get(parent)!.inputs
+    .flatMap(input => input.kind === 'note' && input.text.includes(child) ? [input] : [])
+
+  it('records depth 0 at the top and the parent\'s depth plus one below it, and refuses a child below the limit', () => {
+    const h = harness()
+    const top = dispatch(h, '1', 'top-level work').ticketId!
+    h.settle()
+    expect(h.repo.tickets.get(top)!.depth).toBe(0)
+    expect(h.repo.tickets.get(top)).not.toHaveProperty('parentTicket')
+    const levels = [top]
+    for (const id of ['2', '3', '4']) {
+      const child = dispatch(h, id, `[parent:${levels.at(-1)!}] work at level ${id}`)
+      h.settle()
+      expect(h.repo.tickets.get(child.ticketId!)!.depth).toBe(levels.length)
+      expect(h.repo.tickets.get(child.ticketId!)!.parentTicket).toBe(levels.at(-1))
+      levels.push(child.ticketId!)
+    }
+    // The deepest allowed Ticket is depth 3, so dispatching below it is refused, with the reason recorded and no Ticket.
+    const refused = dispatch(h, '5', `[parent:${levels.at(-1)!}] one level too deep`)
+    h.settle()
+    expect(refused.kind).toBe('ignore')
+    expect(refused.ticketId).toBeUndefined()
+    expect(reasonText(refused.reason)).toContain('depth 4 exceeds the limit 3')
+    expect(h.repo.tickets.list()).toHaveLength(4)
+  })
+  it('gives a live parent a child\'s ready, blocked and failed reports as one note and one notice each, leaving its stage alone', () => {
+    const h = harness()
+    const parent = dispatch(h, '1', 'supervise the work').ticketId!
+    h.settle()
+    const child = dispatch(h, '2', `[parent:${parent}] the actual fix`).ticketId!
+    h.settle()
+    const stage = ticketStage(h.repo.tickets.get(parent)!).stage
+    h.engine.report(child, { state: 'blocked', summary: 'Waiting for credentials.' })
+    expect(h.repo.tickets.get(child)!.ended).toBeUndefined()
+    expect(notes(h, parent, child)).toEqual([expect.objectContaining({ kind: 'note',
+      text: expect.stringContaining('reported blocked: Waiting for credentials.') })])
+    expect(ticketStage(h.repo.tickets.get(parent)!).stage).toBe(stage)
+    const notice = h.outbox.find(message => message.kind === 'notice' && message.ticketId === parent)
+    expect(notice).toMatchObject({ kind: 'notice', channel: { source: 'chat', address: { message: '1' } } })
+    expect(notice!.text).toContain('Waiting for credentials.')
+    h.tick(1)
+    h.engine.report(child, { state: 'failed', summary: 'The build broke.' })
+    expect(notes(h, parent, child).map(input => input.text)).toEqual([expect.stringContaining('reported blocked'),
+      expect.stringContaining('reported failed: The build broke.')])
+    expect(ticketStage(h.repo.tickets.get(parent)!).stage).toBe(stage)
+  })
+  it('gives the parent a finished child\'s result once, when its ready report ends it', () => {
+    const h = harness()
+    const parent = dispatch(h, '1', 'supervise the work').ticketId!
+    h.settle()
+    const child = dispatch(h, '2', `[parent:${parent}] the actual fix`).ticketId!
+    h.settle()
+    h.engine.report(child, { state: 'ready', summary: 'The fix is done.' })
+    h.settle()
+    expect(h.repo.tickets.get(child)!.ended).toMatchObject({ by: 'executor', outcome: 'completed' })
+    // The ready report and the end it caused deliver one result, not two.
+    expect(notes(h, parent, child)).toEqual([expect.objectContaining({ text: expect.stringContaining('The fix is done.') })])
+    expect(h.outbox.filter(message => message.kind === 'notice' && message.ticketId === parent)).toHaveLength(1)
+    expect(ticketStage(h.repo.tickets.get(parent)!).stage).not.toBe('ended')
+  })
+  it('gives the parent a child\'s ending, such as a person\'s stop', () => {
+    const h = harness()
+    const parent = dispatch(h, '1', 'supervise the work').ticketId!
+    h.settle()
+    const child = dispatch(h, '2', `[parent:${parent}] the actual fix`).ticketId!
+    h.settle()
+    h.engine.stopTicket(child)
+    expect(notes(h, parent, child)).toEqual([expect.objectContaining({ text: expect.stringContaining('ended (stopped)') })])
+    expect(h.outbox.filter(message => message.kind === 'notice' && message.ticketId === parent)).toHaveLength(1)
+  })
+  it('tells an ended parent nothing', () => {
+    const h = harness()
+    const parent = dispatch(h, '1', 'supervise the work').ticketId!
+    h.settle()
+    const child = dispatch(h, '2', `[parent:${parent}] the actual fix`).ticketId!
+    h.settle()
+    h.engine.stopTicket(parent)
+    h.engine.report(child, { state: 'ready', summary: 'Too late.' })
+    expect(h.repo.tickets.get(parent)!.inputs).toEqual([])
+    expect(h.outbox).not.toContainEqual(expect.objectContaining({ kind: 'notice' }))
   })
 })
 describe('resume and stop', () => {

@@ -95,10 +95,14 @@ export function mandateInstructions(mandate: Pick<Mandate, 'strength'>): string 
 }
 /**
  * Returns additional system-prompt instructions for a Ticket's role beyond the request. A `review` Ticket runs the read-only
- * reviewer preset: it assesses existing work and reports findings instead of changing anything; the other roles follow the
- * worker prompt as before.
+ * reviewer preset: it assesses existing work and reports findings instead of changing anything. An `orchestrate` Ticket splits
+ * the request into child Tickets and dispatches them with lark-dsh-bot. The other roles follow the worker prompt as before.
  */
 export function roleInstructions(role?: TicketRole): string {
+  if (role === 'orchestrate') return 'Your ticket\'s role is orchestrate. Split the request into child Tickets and dispatch each '
+    + 'by posting, with `lark-dsh-bot im +messages-send`, a message to the superagent group that starts with [parent:<your ticket id>] '
+    + '(DSH_SUPERAGENT_TICKET) and states the child task; then poll that thread for each result and report the combined outcome. '
+    + 'Do not do the child work yourself.'
   if (role !== 'review') return ''
   return 'Your ticket\'s role is review. Assess the work the ticket names against its request and the repository\'s instructions, '
     + 'and report concrete findings with file and line references. You have no file write or edit tools, and you must not change '
