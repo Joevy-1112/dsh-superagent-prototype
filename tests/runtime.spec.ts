@@ -1728,16 +1728,25 @@ it('records the role and difficulty an accept names, and runs a review Ticket un
   expect(after.find(options => options.sessionId === plain.sessionId)).toMatchObject({ agentPreset: 'dsh-superagent-worker' })
 })
 
-it('runs an orchestrator Ticket under the orchestrator preset', async () => {
+it('runs an orchestrate Ticket under the orchestrator preset, including one a [hard] trigger selects', async () => {
   const trigger = feishu('63', '@bot 编排这个多步任务')
   await receive(trigger)
   const routed = await route({ kind: 'accept', trigger_id: trigger.id, title: '编排多步任务', worktree_name: 'orchestrate-task',
-    acknowledgement: '收到，编排这个任务。', role: 'orchestrator' })
+    acknowledgement: '收到，编排这个任务。', role: 'orchestrate' })
   const ticket = runtime.store.tickets.get((routed.ticket as { ticket_id: string }).ticket_id)!
-  expect(ticket.role).toBe('orchestrator')
-  expect(sections.get(`worker-${ticket.id}`)!.text({})).toContain('role is orchestrator')
+  expect(ticket.role).toBe('orchestrate')
+  expect(sections.get(`worker-${ticket.id}`)!.text({})).toContain('role is orchestrate')
   const created = controller.create.mock.calls.map(([options]) => options as { sessionId: string; agentPreset: string })
   expect(created.find(options => options.sessionId === `worker-${ticket.id}`)).toMatchObject({ agentPreset: 'dsh-superagent-orchestrator' })
+  // A [hard] prefix names the role deterministically, even when the accept names no role.
+  const hard = feishu('66', '[hard] 编排这个多步任务')
+  await receive(hard)
+  const hardRouted = await route({ kind: 'accept', trigger_id: hard.id, title: '硬任务编排', worktree_name: 'hard-orchestrate',
+    acknowledgement: '收到，编排这个任务。' })
+  const hardTicket = runtime.store.tickets.get((hardRouted.ticket as { ticket_id: string }).ticket_id)!
+  expect(hardTicket.role).toBe('orchestrate')
+  const after = controller.create.mock.calls.map(([options]) => options as { sessionId: string; agentPreset: string })
+  expect(after.find(options => options.sessionId === `worker-${hardTicket.id}`)).toMatchObject({ agentPreset: 'dsh-superagent-orchestrator' })
 })
 
 it('links a child Ticket to the parent its starting Trigger names', async () => {

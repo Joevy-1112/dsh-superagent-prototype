@@ -4,7 +4,7 @@ import type { Reason } from './reasons.ts'
 /** A provider/model route a role's Session runs on, with an optional reasoning effort; settings and assessments name one the same way. */
 export interface RoleModel { provider: string; model: string; reasoningEffort?: string }
 /** The kind of work a Ticket asks its Executor for, which selects its agent preset. */
-export const TICKET_ROLES = ['implement', 'review', 'test', 'research', 'orchestrator'] as const
+export const TICKET_ROLES = ['implement', 'review', 'test', 'research', 'orchestrate'] as const
 export type TicketRole = typeof TICKET_ROLES[number]
 /** How hard the main Session judged a request; recorded on the Ticket, not gated in this phase. */
 export const TICKET_DIFFICULTIES = ['easy', 'hard'] as const

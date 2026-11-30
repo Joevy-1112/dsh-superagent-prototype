@@ -293,7 +293,8 @@ describe('trigger role prefixes', () => {
     expect(triggerRole('  [TeSt] 跑一遍')).toBe('test')
     expect(triggerRole('，[RESEARCH] 调研')).toBe('research')
     expect(triggerRole('。[Implement] 实现')).toBe('implement')
-    expect(triggerRole('[orchestrator] 编排')).toBe('orchestrator')
+    expect(triggerRole('[orchestrate] 编排')).toBe('orchestrate')
+    expect(triggerRole('[HARD] 拿下这个多步任务')).toBe('orchestrate')
     expect(triggerRole('[ review ] 审查')).toBe('review')
   })
   it('takes the first of several prefixes, and none from a prefix that does not start the text', () => {
@@ -316,7 +317,8 @@ describe('trigger role prefixes', () => {
     }
     expect(ticket('[test] 补充用例', 'review').role).toBe('test')
     expect(ticket('[review] [test] 审查并补充用例', 'implement').role).toBe('review')
-    expect(ticket('[orchestrator] 编排这个任务', 'implement').role).toBe('orchestrator')
+    expect(ticket('[orchestrate] 编排这个任务', 'implement').role).toBe('orchestrate')
+    expect(ticket('[hard] 编排这个任务', 'implement').role).toBe('orchestrate')
     expect(ticket('补充用例', 'review').role).toBe('review')
     expect(ticket('补充用例').role).toBe('implement')
     expect(ticket('请 [test] 补充用例', 'review').role).toBe('review')

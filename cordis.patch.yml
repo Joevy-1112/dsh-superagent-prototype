@@ -204,7 +204,7 @@
             name: '@deepseek-ai/dsh-tool-todo'
             config:
               allowParallelInProgress: true
-    # The agent preset of an orchestrator Ticket's Executor Session (ORCHESTRATOR_PRESET in src/app/sessions.ts): the reviewer's
+    # The agent preset of an orchestrate Ticket's Executor Session (ORCHESTRATOR_PRESET in src/app/sessions.ts): the reviewer's
     # read-only file tools and the worker's 5-second shell and job waits, with an orchestrator persona. Its shell carries the
     # `lark-dsh-bot` CLI, which posts a child Ticket to the superagent group; the role instructions in src/executor/dsh.ts say how.
     # No subagents or web: the child Tickets do the work.
