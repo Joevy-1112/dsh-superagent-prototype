@@ -5,8 +5,8 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { mkdir, rmdir, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { key, latestAssignment, latestReport, liveTicket, runningAssignment, threadKey, waitsForPerson } from '../core/index.ts'
-import type { AssessmentOutcome, Assignment, EngineForExecutor, Execution, Executor, Mandate, PolicyEffect, Ticket, TicketInput, Trigger }
-  from '../core/index.ts'
+import type { AssessmentOutcome, Assignment, EngineForExecutor, Execution, Executor, Mandate, PolicyEffect, Ticket, TicketInput, TicketRole,
+  Trigger } from '../core/index.ts'
 import type { Machine } from '../deployment.ts'
 import { runAsWorker, verifyDirectory } from '../infra/environment.ts'
 import type { Settings } from '../policy.ts'
@@ -92,6 +92,18 @@ export function mandateInstructions(mandate: Pick<Mandate, 'strength'>): string 
   return mandate.strength === 'inferred' ? 'This ticket has limited proactive authorization. Independently verify that it is a small change '
     + 'internal to one module within the accepted rule scope. If it requires public-interface or behavior changes, new interaction, product '
     + 'decisions or clarification, stop and report dropped; do not expand scope.' : ''
+}
+/**
+ * Returns additional system-prompt instructions for a Ticket's role beyond the request. A `review` Ticket runs the read-only
+ * reviewer preset: it assesses existing work and reports findings instead of changing anything; the other roles follow the
+ * worker prompt as before.
+ */
+export function roleInstructions(role?: TicketRole): string {
+  if (role !== 'review') return ''
+  return 'Your ticket\'s role is review. Assess the work the ticket names against its request and the repository\'s instructions, '
+    + 'and report concrete findings with file and line references. You have no file write or edit tools, and you must not change '
+    + 'the code through the shell or open a pull request: the review itself is the deliverable. Report ready when the review is complete, with blocking findings '
+    + 'stated plainly, or dropped when there is nothing in scope to review.'
 }
 /** The deliverable an installation without a GitHub repository can meet: `prompts/work.md` defers to an assignment that asks for a different one. */
 const LOCAL_DELIVERABLE = 'This installation has no GitHub repository: make no branch, push or pull request. Do the work in '
@@ -316,7 +328,7 @@ export class DshExecutor implements Executor {
         try {
           // Recreate the worker session if it was externally deleted.
           if (!this.host.context.agents.get(sessionId as SessionId)) {
-            await this.host.sessions.ensure(sessionId, ticket.execution?.directory ?? '', ticket.title, 'worker', ticket.execution?.model ?? null)
+            await this.host.sessions.ensure(sessionId, ticket.execution?.directory ?? '', ticket.title, 'worker', ticket.execution?.model ?? null, ticket.role)
           }
           if (input) await this.deliverInput(ticket, assignment, input)
         } catch (error) {
@@ -442,7 +454,7 @@ export class DshExecutor implements Executor {
     }
     if (!current()) return
     const sessionId = workerSessionId(ticket.id)
-    const agent = await this.host.sessions.ensure(sessionId, workspace, ticket.title, 'worker', ticket.execution?.model ?? null)
+    const agent = await this.host.sessions.ensure(sessionId, workspace, ticket.title, 'worker', ticket.execution?.model ?? null, ticket.role)
     if (!current()) return
     // The background work of the Assignment this one replaces stops first, so its end does not clear this one's message.
     await this.stopped(ticket.id)

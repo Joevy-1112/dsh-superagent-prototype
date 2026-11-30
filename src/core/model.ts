@@ -3,6 +3,12 @@ import type { Reason } from './reasons.ts'
 
 /** A provider/model route a role's Session runs on, with an optional reasoning effort; settings and assessments name one the same way. */
 export interface RoleModel { provider: string; model: string; reasoningEffort?: string }
+/** The kind of work a Ticket asks its Executor for, which selects its agent preset. */
+export const TICKET_ROLES = ['implement', 'review', 'test', 'research'] as const
+export type TicketRole = typeof TICKET_ROLES[number]
+/** How hard the main Session judged a request; recorded on the Ticket, not gated in this phase. */
+export const TICKET_DIFFICULTIES = ['easy', 'hard'] as const
+export type TicketDifficulty = typeof TICKET_DIFFICULTIES[number]
 /** Actor identity in the source's own vocabulary; Policy decides which actors may originate work on that Source. */
 export interface ActorRef { source: string; id: string }
 /** Thread identity; the rule that derives `id` from a native event belongs to the source. */
@@ -280,6 +286,10 @@ export interface Ticket {
   id: string
   title: string
   decisionId: string
+  /** What kind of work it asks for; its Executor Session runs the preset this role selects. Tickets recorded before roles existed implement. */
+  role?: TicketRole
+  /** How hard the main Session judged the request; recorded for later engine policy, which this phase does not gate. */
+  difficulty?: TicketDifficulty
   mandate: Mandate
   /** The Channels of the messages it was accepted from, which its replies go to. */
   channels: ChannelRef[]

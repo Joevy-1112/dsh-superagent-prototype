@@ -143,6 +143,9 @@ it('asks the assessment only for decisions its tool accepts, which no longer inc
   // An accept may name the worker model its ticket runs on; an incomplete route is refused.
   expect(result('accept', { model: { provider: 'worker-provider', model: 'worker-model' } })).toBe(true)
   expect(result('accept', { model: { provider: 'worker-provider' } })).toBe(false)
+  // It may name the kind of work and the difficulty; unknown values are refused.
+  expect(result('accept', { role: 'review', difficulty: 'easy' })).toBe(true)
+  expect([result('accept', { role: 'deploy' }), result('accept', { difficulty: 'medium' })]).toEqual([false, false])
 })
 
 it('preflights an accept\'s worker model before recording anything: an unavailable route refuses, a resolvable one accepts', async () => {

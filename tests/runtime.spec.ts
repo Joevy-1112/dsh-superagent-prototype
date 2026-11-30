@@ -1709,6 +1709,39 @@ it('creates an Executor Session under the bundle\'s worker preset, and the main 
   expect(created.find(options => options.sessionId === runtime.masterId)).toMatchObject({ agentPreset: 'dsh-superagent-router' })
 })
 
+it('records the role and difficulty an accept names, and runs a review Ticket under the reviewer preset', async () => {
+  const trigger = feishu('60', '@bot 审查一下这次回归修复')
+  await receive(trigger)
+  const routed = await route({ kind: 'accept', trigger_id: trigger.id, title: '审查回归修复', worktree_name: 'review-regression',
+    acknowledgement: '收到，审查回归修复。', role: 'review', difficulty: 'easy' })
+  const ticket = runtime.store.tickets.get((routed.ticket as { ticket_id: string }).ticket_id)!
+  expect(ticket).toMatchObject({ role: 'review', difficulty: 'easy' })
+  expect(sections.get(`worker-${ticket.id}`)!.text({})).toContain('role is review')
+  const created = controller.create.mock.calls.map(([options]) => options as { sessionId: string; agentPreset: string })
+  expect(created.find(options => options.sessionId === `worker-${ticket.id}`)).toMatchObject({ agentPreset: 'dsh-superagent-reviewer' })
+  // A Ticket accepted without a role implements, which keeps the worker preset.
+  const plain = await acceptedTicket(feishu('61', '@bot 修 二'))
+  expect(plain.ticket).toMatchObject({ role: 'implement' })
+  expect(plain.ticket).not.toHaveProperty('difficulty')
+  expect(sections.get(plain.sessionId)!.text({})).not.toContain('role is review')
+  const after = controller.create.mock.calls.map(([options]) => options as { sessionId: string; agentPreset: string })
+  expect(after.find(options => options.sessionId === plain.sessionId)).toMatchObject({ agentPreset: 'dsh-superagent-worker' })
+})
+
+it('restores the reviewer preset for a review Ticket a person switched before its first turn', async () => {
+  const trigger = feishu('62', '@bot 审查一下')
+  await receive(trigger)
+  const routed = await route({ kind: 'accept', trigger_id: trigger.id, title: '审查', worktree_name: 'review-switch',
+    acknowledgement: '收到，审查。', role: 'review' })
+  const sessionId = `worker-${(routed.ticket as { ticket_id: string }).ticket_id}`
+  const presets = { select: vi.fn(async (_agent: { id: string }, preset: string) => preset) }
+  services.agentPresets = presets
+  await (await restart()).ready
+  const emit = (id: string, preset: string) => (runtime as unknown as { ctx: Context }).ctx.emit('agent-preset/selected', id, preset)
+  emit(sessionId, 'standard')
+  await vi.waitFor(() => expect(presets.select).toHaveBeenCalledWith(agents.get(sessionId), 'dsh-superagent-reviewer'))
+})
+
 it('selects its own preset again for a main Session or worker a person switched before its first turn, and not after it', async () => {
   const { sessionId } = await acceptedTicket()
   // DSH's preset registry, which takes a selection only before a Session's first turn.

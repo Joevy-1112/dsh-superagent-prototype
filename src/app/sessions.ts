@@ -8,8 +8,8 @@ import { dirname } from 'node:path'
 import { mkdir } from 'node:fs/promises'
 import { watch } from 'node:fs'
 import { z } from 'zod'
-import { key, liveTicket, type Ticket } from '../core/index.ts'
-import { mandateInstructions, ticketOfSession } from '../executor/dsh.ts'
+import { key, liveTicket, type Ticket, type TicketRole } from '../core/index.ts'
+import { mandateInstructions, roleInstructions, ticketOfSession } from '../executor/dsh.ts'
 import type { HealthEntry } from '../infra/health.ts'
 import type { RoleModel } from '../policy.ts'
 import { AgentDelivery, messageId } from './delivery.ts'
@@ -49,7 +49,12 @@ export interface SessionsHost {
 interface SessionBinding { disposers: (() => void)[]; scope?: Context; skills?: { revision: number; dispose: () => void }; subagent?: true }
 
 /** The agent presets Executor Sessions and the main Session are created with, which the bundle's patch defines. */
-export const WORKER_PRESET = 'dsh-superagent-worker', ROUTER_PRESET = 'dsh-superagent-router'
+export const WORKER_PRESET = 'dsh-superagent-worker', ROUTER_PRESET = 'dsh-superagent-router', REVIEWER_PRESET = 'dsh-superagent-reviewer'
+/**
+ * The preset an Executor Session runs under for a Ticket's role. A `review` Ticket gets the read-only reviewer preset; the
+ * other roles run the worker preset until they have tools of their own.
+ */
+export const rolePreset = (role: TicketRole | undefined): string => role === 'review' ? REVIEWER_PRESET : WORKER_PRESET
 declare module '@deepseek-ai/cordis' {
   interface Events {
     /** DSH's agent preset registry selected `agentPreset` for a Session. */
@@ -136,7 +141,8 @@ export class Sessions {
     ctx.inject(['agentPresets'], child => {
       child.on('agent-preset/selected', (sessionId, preset) => {
         const ticketId = ticketOfSession(sessionId), agent = ctx.agents.get(sessionId as SessionId)
-        const ours = sessionId === this.host.masterId ? ROUTER_PRESET : ticketId && this.host.store.tickets.get(ticketId) ? WORKER_PRESET : undefined
+        const ticket = ticketId ? this.host.store.tickets.get(ticketId) : undefined
+        const ours = sessionId === this.host.masterId ? ROUTER_PRESET : ticket ? rolePreset(ticket.role) : undefined
         if (!ours || preset === ours || !agent) return
         const presets = child.get('agentPresets') as { select(agent: Agent, preset: string): Promise<string> }
         presets.select(agent, ours).catch(() => {})
@@ -148,16 +154,18 @@ export class Sessions {
   }
   /**
    * Resolves or creates session `id` in workspace `cwd`, initializes it with `model` or its role's default model, decorates it
-   * with prompts/skills/tools, sets `danger-full-access` permissions, and renames it to `title`.
+   * with prompts/skills/tools, sets `danger-full-access` permissions, and renames it to `title`. A worker Session's preset
+   * follows the Ticket's `workerRole`, which its caller reads from the Ticket.
    */
-  async ensure(id: string, cwd: string, title: string, role: 'orchestrator' | 'worker', model?: RoleModel | null): Promise<Agent> {
+  async ensure(id: string, cwd: string, title: string, role: 'orchestrator' | 'worker', model?: RoleModel | null,
+    workerRole?: TicketRole): Promise<Agent> {
     const ctx = this.ctx
     let result = await ctx.sessionController.resolveAgent(id as SessionId)
     if ('error' in result && result.error.code === 'session/not-found') {
       const workspace = await ctx.workspaceRegistry.create(cwd)
       // A Session keeps the preset it was created with, one of the bundle's own (cordis.patch.yml).
       await ctx.sessionController.create({ sessionId: id as SessionId, workspaceId: workspace.id,
-        agentPreset: role === 'worker' ? WORKER_PRESET : ROUTER_PRESET })
+        agentPreset: role === 'worker' ? rolePreset(workerRole) : ROUTER_PRESET })
       result = await ctx.sessionController.resolveAgent(id as SessionId)
     }
     if ('error' in result) throw result.error
@@ -267,7 +275,9 @@ export class Sessions {
         ? `\nPrivate skill directory: ${workerSkillDir(worker)} — a method you use twice or more belongs there as `
           + `<name>/SKILL.md; you alone see those drafts, and only promoted ones reach the shared library.`
         : ''
-      return `[dsh-superagent prompt revision ${version.revision}]\n${composed}\n${current ? mandateInstructions(current.mandate) : ''}${privateSkills}`
+      const roleText = current ? roleInstructions(current.role) : ''
+      return `[dsh-superagent prompt revision ${version.revision}]\n${composed}\n${current ? mandateInstructions(current.mandate) : ''}`
+        + `${roleText ? `\n${roleText}` : ''}${privateSkills}`
     }, ...(master ? { complete: true } : {}) }))
     // A recreated skill scope (e.g. after the skills service restarts) starts empty, so reset `binding.skills` before rebinding.
     const skillScope = agent.ctx.inject(['skills'], scope => {

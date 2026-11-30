@@ -292,6 +292,13 @@ describe('assessment outcomes', () => {
     // An assessment may choose the worker model its accept runs on.
     const model = { provider: 'worker-provider', model: 'worker-model', reasoningEffort: 'high' }
     expect(assessmentOutcome({ ...accept(auto), model }, auto, 'inferred')).toMatchObject({ kind: 'accept', model })
+    // It may also name the Ticket's role and the request's difficulty, which the audit keeps whether it accepts or observes.
+    expect(assessmentOutcome({ ...accept(auto), role: 'review', difficulty: 'easy' }, auto, 'inferred'))
+      .toMatchObject({ kind: 'accept', role: 'review', difficulty: 'easy', audit: { role: 'review', difficulty: 'easy' } })
+    const observed = assessmentOutcome({ ...accept(auto), role: 'test', difficulty: 'hard' }, settings('observe'), 'inferred')
+    expect(observed).toMatchObject({ kind: 'ignore', audit: { would_accept: true, proposal: { role: 'test', difficulty: 'hard' } } })
+    expect(outcome).not.toHaveProperty('role')
+    expect(outcome).not.toHaveProperty('difficulty')
     expect(assessmentOutcome(accept(settings('observe')), settings('observe'), 'inferred'))
       .toMatchObject({ kind: 'ignore', reason: { code: 'observed', values: { text: 'asked' } }, audit: { would_accept: true } })
     expect(assessmentOutcome(accept(auto, false), auto, 'inferred')).toMatchObject({ kind: 'ignore', reason: { code: 'noRuleMatched' } })

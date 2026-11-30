@@ -5,7 +5,7 @@ import { z } from 'zod'
 import { UserError, followupOwners, key, reasonText, type Decision, type DecisionKind, type EngineForMainSession, type EngineForPeople }
   from '../../core/index.ts'
 import { IM_WORDS, NOTE_WORDS, wordCount } from '../../infra/text.ts'
-import { RoleModelSchema } from '../../policy.ts'
+import { RoleModelSchema, TicketDifficultySchema, TicketRoleSchema } from '../../policy.ts'
 import { AssessmentSchema, EvalReadSchema, WorktreeNameSchema, type MasterAssessor } from '../assessment.ts'
 import { ticketCard } from '../cards.ts'
 import { PromptConfigSchema, savePrompts, type Prompts } from '../prompts.ts'
@@ -55,6 +55,8 @@ const RouteItemSchema = z.object({
   acknowledgement: z.string().nullish().describe(`accept: one brief sentence of at most ${IM_WORDS} words naming the concrete change and intended result in the source language. It is posted as a reply to the original source on acceptance, so do not quote the source; quote an earlier proposal briefly only when the trigger merely confirms it and the sentence does not already state it. No generic I will handle it.`),
   note: z.string().nullish().describe(`accept and attach: ${RoutingNoteSchema.description ?? ''}`),
   model: RoleModelSchema.nullish().describe('accept: an optional worker model route (provider, model, optional reasoningEffort); omit it to use the Executor model in settings.'),
+  role: TicketRoleSchema.nullish().describe('accept: implement (default), review, test or research.'),
+  difficulty: TicketDifficultySchema.nullish(),
   reason: z.string().nullish().describe('ignore and stop: why, at most 500 characters; an ignore needs it.'),
 }).strict()
 type RouteItem = z.infer<typeof RouteItemSchema>
@@ -68,6 +70,8 @@ const FIELDS: Record<Field, { check: z.ZodType; reads: readonly Kind[]; needs: r
   acknowledgement: { check: AcknowledgementSchema, reads: ['accept'], needs: ['accept'] },
   note: { check: RoutingNoteSchema, reads: ['accept', 'attach'], needs: [] },
   model: { check: RoleModelSchema, reads: ['accept'], needs: [] },
+  role: { check: TicketRoleSchema, reads: ['accept'], needs: [] },
+  difficulty: { check: TicketDifficultySchema, reads: ['accept'], needs: [] },
   reason: { check: z.string().max(500), reads: ['ignore', 'stop'], needs: ['ignore'] },
 }
 /** Why an item cannot run: a field its kind needs is missing, or one it reads breaks its limit. */
@@ -100,9 +104,10 @@ async function route(host: MainToolsHost, item: RouteItem, decided: ReadonlyMap<
     case 'accept': {
       const before = host.store.triggers.disposition(item.trigger_id)?.decisionId
       const model = item.model ? { model: item.model } : {}
+      const judged = { ...(item.role ? { role: item.role } : {}), ...(item.difficulty ? { difficulty: item.difficulty } : {}) }
       await preflightWorkerModel(host.context, item.model)
       const decision = host.engine.decide(item.trigger_id, { kind: 'accept', title: item.title!, scope: item.title!, reason: { code: 'explicitRouted' },
-        acknowledgement: item.acknowledgement!, name: item.worktree_name!, ...note, ...model })
+        acknowledgement: item.acknowledgement!, name: item.worktree_name!, ...note, ...model, ...judged })
       // A Decision that created no ticket is the item's refusal; one that existed before keeps what it was accepted with.
       if (decision.kind !== 'accept' || !decision.ticketId) return { refused: `Ticket was not created: ${reasonText(decision.reason)}` }
       if (decision.id === before) {

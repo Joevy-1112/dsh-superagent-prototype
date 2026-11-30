@@ -1,6 +1,6 @@
 /** Ports the core depends on. Sources, policies, assessors, executors, and channels are project-specific. */
-import type { Assignment, ChannelRef, Decision, DecisionKind, Mandate, MandateBasis, RoleModel, Strength, Thread, Ticket, TicketEndBy, TicketOutcome,
-  Trigger } from './model.ts'
+import type { Assignment, ChannelRef, Decision, DecisionKind, Mandate, MandateBasis, RoleModel, Strength, Thread, Ticket, TicketDifficulty,
+  TicketEndBy, TicketOutcome, TicketRole, Trigger } from './model.ts'
 import type { Reason } from './reasons.ts'
 
 /** Gate admission result: either inadmissible with a reason code, or admissible with strength and MandateBasis. */
@@ -42,10 +42,11 @@ export type AssessmentOutcome =
   | { kind: 'unavailable'; reason: string | Reason; audit?: Record<string, unknown> }
   /**
    * An accept: `rules` the assessment matched, `name` the ticket's requested short name, `note` a routing note for its worker,
-   * and `model` the worker model it chose, or none to fall back to the Executor role's default.
+   * the ticket's `role` and the request's `difficulty` when the assessor judged them, and `model` the worker model it chose,
+   * or none to fall back to the Executor role's default.
    */
   | { kind: 'accept'; title: string; scope: string; reason: string | Reason; acknowledgement?: string; rules?: string[]; audit?: Record<string, unknown>;
-    name?: string; note?: string; model?: RoleModel }
+    name?: string; note?: string; model?: RoleModel; role?: TicketRole; difficulty?: TicketDifficulty }
   | { kind: 'stop'; ticketId: string; reason: string | Reason; audit?: Record<string, unknown> }
 
 /** Semantic judgement. `request` queues the assessment, idempotently per `evalId`; the outcome returns through `Engine.decide`. */

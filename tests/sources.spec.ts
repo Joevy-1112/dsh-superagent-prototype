@@ -833,17 +833,23 @@ describe('github source', () => {
   }
   it('takes in a new Issue from its notification as a Trigger with its body, addressed to the agent when the body mentions it', async () => {
     const h = host()
-    // A pull request reported at its Issue address, and an Issue the agent opened itself, add nothing.
+    // A pull request reported at its Issue address adds nothing. The CLI account's own Issue is received like any other:
+    // with a personal gh the operator opens Issues under that account, and the Policy's allowlist still decides who starts work.
     const agents = { user: { login: 'agent-bot', type: 'User' } }
     notify(h, [issue(12, { body: '@agent-bot please fix the login' }), issue(13, { pull_request: { url: 'x' } }), issue(14, agents)])
     await pollRound(h)
-    expect(h.receive).toHaveBeenCalledOnce()
     const id = key('github-issue', '12')
     const url = 'https://github.com/acme/widgets/issues/12'
-    expect(h.receive.mock.calls[0]![0]).toEqual({ id, source: 'github', threads: [{ source: 'github', id: '12' }],
+    const received = h.receive.mock.calls.map(([trigger]) => trigger)
+    expect(received).toHaveLength(2)
+    expect(received.find(trigger => trigger.id === id)).toEqual({ id, source: 'github', threads: [{ source: 'github', id: '12' }],
       actor: { source: 'github', id: 'alice' }, human: true, at: '2026-09-09T00:00:00Z',
       text: 'Login fails\n\n@agent-bot please fix the login', addressed: 'mention', channel: githubChannel(12, url), url,
       meta: { number: 12, isPr: false, kind: 'issue' } })
+    // The agent's own Issue carries its actor; the PR reported at its Issue address produces nothing.
+    expect(received.find(trigger => trigger.id === key('github-issue', '14'))).toMatchObject({ actor: { source: 'github', id: 'agent-bot' },
+      text: 'Login fails\n\ndetails', meta: { number: 14, isPr: false, kind: 'issue' } })
+    expect(received.map(trigger => trigger.id)).not.toContain(key('github-issue', '13'))
     // An allowed sender's mention is an explicit request on that poll.
     expect(h.engine.candidate(id)?.strength).toBe('explicit')
     expect(h.store.threads.get('github:12')!.meta).toMatchObject({ title: 'Login fails', label: '#12 Login fails' })
