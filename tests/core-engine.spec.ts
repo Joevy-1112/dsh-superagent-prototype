@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import { Engine, MemoryRepositories, UserError, followupOwners, key, runningAssignment, ticketOutcome, ticketStage,
   waitsForPerson } from '../src/core/index.ts'
-import type { Assessor, Assignment, Candidate, EngineOptions, Executor, OutboundMessage, Outcome, Policy, Ticket, Trigger } from '../src/core/index.ts'
+import type { Assessor, Assignment, Candidate, EngineOptions, Executor, OutboundMessage, Outcome, Policy, Ticket, TicketRole, Trigger } from '../src/core/index.ts'
+import { triggerRole } from '../src/core/tickets.ts'
 
 const member = { source: 'chat', id: 'alice' }
 const guest = { source: 'chat', id: 'guest' }
@@ -284,6 +285,39 @@ describe('subscription fan-out', () => {
     expect(() => h.engine.markUnrelated(first, 'chat:t1', 'its own')).toThrow(new UserError('sourceThread'))
     h.engine.bindThread(first, { source: 'gh', id: 'pr-9' }, true)
     expect(() => h.engine.markUnrelated(first, 'gh:pr-9', 'its PR')).toThrow(new UserError('followedThread'))
+  })
+})
+describe('trigger role prefixes', () => {
+  it('reads a bracketed role prefix at the start, ignoring case and leading whitespace or punctuation', () => {
+    expect(triggerRole('[review] 审查这次回归')).toBe('review')
+    expect(triggerRole('  [TeSt] 跑一遍')).toBe('test')
+    expect(triggerRole('，[RESEARCH] 调研')).toBe('research')
+    expect(triggerRole('。[Implement] 实现')).toBe('implement')
+    expect(triggerRole('[ review ] 审查')).toBe('review')
+  })
+  it('takes the first of several prefixes, and none from a prefix that does not start the text', () => {
+    expect(triggerRole('[review][test] 审查并跑测试')).toBe('review')
+    expect(triggerRole('[test] [review] 先跑测试')).toBe('test')
+    expect(triggerRole('请 [review] 一下')).toBeUndefined()
+    expect(triggerRole('@bot [review] 一下')).toBeUndefined()
+    expect(triggerRole('[reviewing] 一下')).toBeUndefined()
+    expect(triggerRole('任务')).toBeUndefined()
+  })
+  it('sets the Ticket role from the trigger prefix before the assessment\'s role, which otherwise stands, and implement last', () => {
+    /** Accepts `text` with the role an assessment proposes, and returns its Ticket. */
+    const ticket = (text: string, role?: TicketRole): Ticket => {
+      const h = harness()
+      h.engine.receive(trigger('1', { text })); h.pump()
+      const decision = h.decide(h.requests.at(-1)!, { kind: 'accept', title: 'Fix', scope: 'small', reason: 'requested',
+        ...(role ? { role } : {}) })
+      h.settle()
+      return h.repo.tickets.get(decision.ticketId!)!
+    }
+    expect(ticket('[test] 补充用例', 'review').role).toBe('test')
+    expect(ticket('[review] [test] 审查并补充用例', 'implement').role).toBe('review')
+    expect(ticket('补充用例', 'review').role).toBe('review')
+    expect(ticket('补充用例').role).toBe('implement')
+    expect(ticket('请 [test] 补充用例', 'review').role).toBe('review')
   })
 })
 describe('resume and stop', () => {

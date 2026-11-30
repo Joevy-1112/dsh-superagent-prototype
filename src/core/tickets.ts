@@ -1,9 +1,9 @@
 /** Tickets: their lifecycle from an accept to their end, their Subscriptions and their Inputs. */
 import { key } from './ids.ts'
 import { UserError } from './errors.ts'
-import { latestAssignment, latestReport, liveTicket, readUntil, runningAssignment, settled, threadKey, waitsForPerson } from './model.ts'
+import { latestAssignment, latestReport, liveTicket, readUntil, runningAssignment, settled, TICKET_ROLES, threadKey, waitsForPerson } from './model.ts'
 import type { Assignment, ChannelRef, Evaluation, Follow, Mandate, PolicyEffect, ThreadRef, Ticket, TicketEndBy, TicketInput, TicketOutcome,
-  Trigger, TriggerDisposition } from './model.ts'
+  TicketRole, Trigger, TriggerDisposition } from './model.ts'
 import type { AssessmentOutcome } from './ports.ts'
 import { EnginePart, type EngineOptions } from './part.ts'
 import type { Replies } from './replies.ts'
@@ -19,6 +19,17 @@ export const automatic = (input: TicketInput | undefined): boolean => input?.kin
 const readBefore = (input: Extract<TicketInput, { kind: 'trigger' }>, until: string): boolean => input.readAt === undefined
   ? (input.deliveredAt && input.deliveredAt > input.at ? input.deliveredAt : input.at) <= until : !!input.readAt && input.readAt < until
 const STATUS_REQUEST = 'Report the current ticket status with orchestrator_report. This is a status-only request: do not resume implementation or perform external actions.'
+/** A bracketed role prefix a Trigger's text may start with, before any leading whitespace or punctuation, case-insensitively. */
+const ROLE_PREFIX = /^[\s\p{P}]*\[\s*(review|test|research|implement)\s*\]/iu
+/**
+ * The role a Trigger's text deterministically names at its start, which overrides the role an assessment proposed: a
+ * `[review]`, `[test]`, `[research]` or `[implement]` prefix, case-insensitively, after leading whitespace or punctuation.
+ * None when the text starts otherwise, including when a prefix appears only later in it; the first prefix wins.
+ */
+export function triggerRole(text: string): TicketRole | undefined {
+  const role = ROLE_PREFIX.exec(text)?.[1]?.toLowerCase()
+  return TICKET_ROLES.find(candidate => candidate === role)
+}
 
 /**
  * Manages each ticket's lifecycle: creates the ticket for an accept decision with its Mandate, Subscriptions, and first
@@ -40,7 +51,7 @@ export class Tickets extends EnginePart {
     // Fall back to the last trigger for Evals recorded before `primary` existed.
     const primary = this.repo.triggers.get(evaluation.primary ?? triggerIds.at(-1)!)
     const origin = { triggerId: primary?.id ?? triggerIds[0]!, triggerIds }
-    let ticket: Ticket = { id, title: outcome.title, decisionId, role: outcome.role ?? 'implement',
+    let ticket: Ticket = { id, title: outcome.title, decisionId, role: triggerRole(primary?.text ?? '') ?? outcome.role ?? 'implement',
       ...(outcome.difficulty ? { difficulty: outcome.difficulty } : {}), mandate, channels: [], assignments: [], inputs: [], undelivered: [],
       createdAt: at, updatedAt: at, origin }
     for (const triggerId of triggerIds) {
