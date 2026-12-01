@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { Engine, MemoryRepositories, UserError, followupOwners, key, reasonText, runningAssignment, ticketOutcome, ticketStage,
-  waitsForPerson } from '../src/core/index.ts'
+  triggerIteration, waitsForPerson } from '../src/core/index.ts'
 import type { Assessor, Assignment, Candidate, EngineOptions, Executor, OutboundMessage, Outcome, Policy, Ticket, TicketRole, Trigger } from '../src/core/index.ts'
 import { triggerParentTicket, triggerRole } from '../src/core/tickets.ts'
 
@@ -352,6 +352,20 @@ describe('trigger parent prefixes', () => {
     expect(ticket(`请 [parent:${parent}] 子任务`)).not.toHaveProperty('parentTicket')
   })
 })
+describe('trigger iteration statements', () => {
+  it('reads the iteration limit and budget a Trigger states', () => {
+    expect(triggerIteration('最多迭代 3 轮')).toEqual({ limit: 3 })
+    expect(triggerIteration('最多3轮，派三个子工单')).toEqual({ limit: 3 })
+    expect(triggerIteration('at most 2 rounds')).toEqual({ limit: 2 })
+    expect(triggerIteration('预算 5 美元')).toEqual({ budget: '5 美元' })
+    expect(triggerIteration('预算: $5')).toEqual({ budget: '$5' })
+    expect(triggerIteration('最多迭代 2 轮，预算 10')).toEqual({ limit: 2, budget: '10' })
+  })
+  it('reads none from text that states neither', () => {
+    expect(triggerIteration('修一下按钮')).toEqual({})
+    expect(triggerIteration('预算超了，最多也就是个按钮')).toEqual({})
+  })
+})
 describe('parent-child state machine', () => {
   /** Accept `text` on its own Thread and return the Decision. */
   const dispatch = (h: ReturnType<typeof harness>, id: string, text: string) => {
@@ -508,7 +522,72 @@ describe('parent-child state machine', () => {
     h.engine.stopTicket(parent)
     h.engine.report(child, { state: 'ready', summary: 'Too late.' })
     expect(h.repo.tickets.get(parent)!.inputs).toEqual([])
+    expect(h.repo.tickets.get(parent)!.undelivered).toEqual([])
     expect(h.outbox).not.toContainEqual(expect.objectContaining({ kind: 'notice' }))
+  })
+  it('records the iteration limit and budget its Trigger states, and inherits them for a child', () => {
+    const h = harness()
+    const parent = dispatch(h, '1', 'supervise the work, 最多迭代 2 轮，预算 5 美元').ticketId!
+    h.settle()
+    expect(h.repo.tickets.get(parent)!.iteration).toEqual({ limit: 2, rounds: 0 })
+    expect(h.repo.tickets.get(parent)!.budget).toEqual({ amount: '5 美元' })
+    const child = dispatch(h, '2', `[parent:${parent}] 最多迭代 5 轮 the actual fix`).ticketId!
+    h.settle()
+    // The dispatch starts round 1; the child inherits the tree's limit (it cannot raise it) and budget.
+    expect(h.repo.tickets.get(parent)!.iteration).toEqual({ limit: 2, rounds: 1 })
+    expect(h.repo.tickets.get(child)!.iteration).toEqual({ limit: 2, rounds: 0 })
+    expect(h.repo.tickets.get(child)!.budget).toEqual({ amount: '5 美元' })
+  })
+  it('records no iteration limit or budget when the Trigger states none, even for its children', () => {
+    const h = harness()
+    const plain = dispatch(h, '1', 'supervise the work').ticketId!
+    expect(h.repo.tickets.get(plain)).not.toHaveProperty('iteration')
+    expect(h.repo.tickets.get(plain)).not.toHaveProperty('budget')
+    h.settle()
+    const first = dispatch(h, '2', `[parent:${plain}] the first fix`).ticketId!
+    h.settle()
+    const second = dispatch(h, '3', `[parent:${plain}] the second fix`).ticketId!
+    h.settle()
+    expect(h.repo.tickets.get(plain)).not.toHaveProperty('iteration')
+    expect(h.repo.tickets.get(first)!.iteration).toBeUndefined()
+    expect(h.repo.tickets.get(second)!.iteration).toBeUndefined()
+  })
+  it('counts a parallel dispatch as one round and refuses a dispatch past the limit', () => {
+    const h = harness()
+    const parent = dispatch(h, '1', '最多迭代 1 轮，做两批').ticketId!
+    h.settle()
+    const first = dispatch(h, '2', `[parent:${parent}] the first fix`).ticketId!
+    h.settle()
+    // A child dispatched while another one is open joins the same round.
+    const second = dispatch(h, '3', `[parent:${parent}] the second fix`).ticketId!
+    h.settle()
+    expect(h.repo.tickets.get(parent)!.iteration).toEqual({ limit: 1, rounds: 1 })
+    h.engine.report(first, { state: 'ready', summary: 'The first fix is done.' })
+    h.engine.report(second, { state: 'ready', summary: 'The second fix is done.' })
+    // Both ended, so another dispatch would start round 2: the Router refuses it and creates no Ticket.
+    const refused = dispatch(h, '4', `[parent:${parent}] another round`)
+    h.settle()
+    expect(refused.kind).toBe('ignore')
+    expect(refused.ticketId).toBeUndefined()
+    expect(reasonText(refused.reason)).toContain('dispatch round 2 exceeds the limit 1')
+    expect(h.repo.tickets.list().filter(ticket => ticket.parentTicket === parent)).toHaveLength(2)
+    expect(h.repo.tickets.get(parent)!.iteration).toEqual({ limit: 1, rounds: 1 })
+  })
+  it('wakes a parent waiting on a person with a child\'s result instead of holding the note', () => {
+    const h = harness()
+    const parent = dispatch(h, '1', 'supervise the work').ticketId!
+    h.settle()
+    const child = dispatch(h, '2', `[parent:${parent}] the actual fix`).ticketId!
+    h.settle()
+    h.engine.report(parent, { state: 'blocked', summary: 'Need a decision.' })
+    expect(waitsForPerson(h.repo.tickets.get(parent)!)).toBe(true)
+    h.engine.report(child, { state: 'ready', summary: 'The fix is done.' })
+    h.settle()
+    const note = h.repo.tickets.get(parent)!.inputs.find(input => input.kind === 'note' && input.text.includes(child))!
+    // The result reached the waiting worker and woke it, rather than waiting for a person's message.
+    expect(h.repo.tickets.get(parent)!.undelivered).toEqual([])
+    expect(h.delivered).toContainEqual([parent, note.id])
+    expect(waitsForPerson(h.repo.tickets.get(parent)!)).toBe(true)
   })
 })
 describe('resume and stop', () => {

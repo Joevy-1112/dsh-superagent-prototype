@@ -1,7 +1,7 @@
 /** Evals: the Thread-level assessments of queued Triggers, and the Decisions they end with. */
 import { key } from './ids.ts'
 import { UserError } from './errors.ts'
-import { childDepth, liveTicket, MAX_TICKET_DEPTH, threadKey } from './model.ts'
+import { childDepth, dispatchRound, liveTicket, MAX_TICKET_DEPTH, threadKey } from './model.ts'
 import type { Decision, DecisionKind, Evaluation, Mandate, MandateBasis, Strength, Thread, Trigger } from './model.ts'
 import type { AssessmentOutcome, Candidate, Policy } from './ports.ts'
 import { said, type Reason } from './reasons.ts'
@@ -302,16 +302,25 @@ export class Evals extends EnginePart {
     }
     return this.accept(thread, evaluation, outcome)
   }
-  /** Record an accept with the Mandate the Eval gives, and have Tickets create its ticket; a child deeper than the limit is refused instead. */
+  /** Record an accept with the Mandate the Eval gives, and have Tickets create its ticket; one past a depth or iteration limit is refused instead. */
   private accept(thread: Thread, evaluation: Evaluation, outcome: Extract<AssessmentOutcome, { kind: 'accept' }>): Decision {
     const at = this.now()
     const audit = outcome.audit ? { audit: outcome.audit } : {}
     // A dispatch names its parent in the starting Trigger's text: past the deepest allowed level the Router refuses it, as an ignore that says why.
     const parentTicket = triggerParentTicket(this.repo.triggers.get(evaluation.primary ?? evaluation.triggerIds.at(-1)!)?.text ?? '')
-    const depth = childDepth(parentTicket, parentTicket ? this.repo.tickets.get(parentTicket) : undefined)
+    const parent = parentTicket ? this.repo.tickets.get(parentTicket) : undefined
+    const depth = childDepth(parentTicket, parent)
     if (depth > MAX_TICKET_DEPTH) {
       return this.finish(thread, evaluation, { kind: 'ignore', reason: [{ code: 'childDepthExceeded',
         values: { depth: String(depth), max: String(MAX_TICKET_DEPTH), parent: parentTicket! } }], ...audit })
+    }
+    // A parent with an iteration budget may not start a round past it; the dispatch is refused like a deeper child.
+    if (parent?.iteration) {
+      const round = dispatchRound(parent, this.repo.tickets.list())
+      if (round > parent.iteration.limit) {
+        return this.finish(thread, evaluation, { kind: 'ignore', reason: [{ code: 'iterationExceeded',
+          values: { round: String(round), limit: String(parent.iteration.limit), parent: parent.id } }], ...audit })
+      }
     }
     const basis = { ...evaluation.basis, ...(outcome.rules ? { rules: outcome.rules } : {}) }
     const { strength, policyVersion, actor } = evaluation

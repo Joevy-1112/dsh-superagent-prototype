@@ -10,6 +10,7 @@ export const REASONS = {
   startedTicket: 'Already started ticket {ticket}',
   acceptedBefore: 'Trigger {trigger} was accepted before',
   childDepthExceeded: 'Child ticket depth {depth} exceeds the limit {max}',
+  iterationExceeded: 'Child ticket dispatch round {round} exceeds the limit {limit}',
   routed: 'Routed to ticket {ticket}',
   explicitRouted: 'Explicit request from an allowed sender routed by the orchestrator',
   humanStop: 'Human asked to stop',

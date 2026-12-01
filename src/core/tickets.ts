@@ -1,8 +1,8 @@
 /** Tickets: their lifecycle from an accept to their end, their Subscriptions and their Inputs. */
 import { key } from './ids.ts'
 import { UserError } from './errors.ts'
-import { childDepth, latestAssignment, latestReport, liveTicket, readUntil, runningAssignment, settled, TICKET_ROLES, threadKey,
-  waitsForPerson } from './model.ts'
+import { childDepth, dispatchRound, latestAssignment, latestReport, liveTicket, readUntil, runningAssignment, settled, TICKET_ROLES, threadKey,
+  triggerIteration, waitsForPerson } from './model.ts'
 import type { Assignment, ChannelRef, Evaluation, Follow, Mandate, PolicyEffect, ThreadRef, Ticket, TicketEndBy, TicketInput, TicketOutcome,
   TicketRole, Trigger, TriggerDisposition } from './model.ts'
 import type { AssessmentOutcome } from './ports.ts'
@@ -71,9 +71,20 @@ export class Tickets extends EnginePart {
     const primary = this.repo.triggers.get(evaluation.primary ?? triggerIds.at(-1)!)
     const origin = { triggerId: primary?.id ?? triggerIds[0]!, triggerIds }
     const parentTicket = triggerParentTicket(primary?.text ?? '')
-    const depth = childDepth(parentTicket, parentTicket ? this.repo.tickets.get(parentTicket) : undefined)
+    const parent = parentTicket ? this.repo.tickets.get(parentTicket) : undefined
+    const depth = childDepth(parentTicket, parent)
+    // A Trigger's text may state how many rounds of children the Ticket may dispatch and, as a placeholder only, a budget.
+    const stated = triggerIteration(primary?.text ?? '')
+    // A child inherits its parent's limit and cannot raise it; a limit stated for the child itself caps at the inherited one.
+    const limit = stated.limit === undefined ? parent?.iteration?.limit
+      : parent?.iteration ? Math.min(stated.limit, parent.iteration.limit) : stated.limit
+    const iteration = limit === undefined ? undefined : { limit, rounds: 0 }
+    const budget = stated.budget ? { amount: stated.budget } : parent?.budget
+    // Count a new round before saving this child, while its own absence still tells whether a child is open.
+    const round = parent?.iteration ? dispatchRound(parent, this.repo.tickets.list()) : 0
     let ticket: Ticket = { id, title: outcome.title, decisionId, role: triggerRole(primary?.text ?? '') ?? outcome.role ?? 'implement',
-      depth, ...(parentTicket ? { parentTicket } : {}), ...(outcome.difficulty ? { difficulty: outcome.difficulty } : {}), mandate, channels: [],
+      depth, ...(parentTicket ? { parentTicket } : {}), ...(iteration ? { iteration } : {}), ...(budget ? { budget } : {}),
+      ...(outcome.difficulty ? { difficulty: outcome.difficulty } : {}), mandate, channels: [],
       assignments: [], inputs: [], undelivered: [], createdAt: at, updatedAt: at, origin }
     for (const triggerId of triggerIds) {
       const channel = this.repo.triggers.get(triggerId)?.channel
@@ -82,6 +93,10 @@ export class Tickets extends EnginePart {
     ticket = this.options.prepareTicket?.(ticket, outcome) ?? ticket
     const assignment = this.newAssignment(ticket)
     this.repo.tickets.save(ticket)
+    // A child dispatch starts a new round on its parent once none of its children was open; a parallel batch stays in one round.
+    if (parent?.iteration && round !== parent.iteration.rounds) {
+      parent.iteration = { ...parent.iteration, rounds: round }; parent.updatedAt = this.now(); this.repo.tickets.save(parent)
+    }
     for (const triggerId of triggerIds) for (const ref of this.repo.triggers.get(triggerId)?.threads ?? []) this.subscribe(id, ref)
     if (outcome.acknowledgement && primary) this.replies.acknowledgeAccepted(id, primary, outcome.acknowledgement)
     this.options.executor.start(this.require(id), assignment)
@@ -262,19 +277,21 @@ export class Tickets extends EnginePart {
   }
   /**
    * Add an Input once (idempotently) and ask the Executor to deliver it, or to launch again a pending Assignment whose launch
-   * failed once no person is waited for: a Policy change alone does not launch it again.
+   * failed once no person is waited for: a Policy change alone does not launch it again. `wake` delivers an automated Input
+   * even while the worker waits on a person, which a child's result does: it is new work for the parent, so its worker gets a
+   * turn, and only a parent that ended (a person stopped it included) is left alone (see `childResult`).
    */
-  addInput(ticket: Ticket, input: TicketInput): void {
+  addInput(ticket: Ticket, input: TicketInput, { wake = false } = {}): void {
     if (ticket.inputs.some(existing => existing.id === input.id)) return
     ticket.inputs.push(input); ticket.updatedAt = this.now()
     // Hold back automated inputs while the worker is waiting on a person.
-    const held = liveTicket(ticket) && automatic(input) && waitsForPerson(ticket)
+    const held = liveTicket(ticket) && automatic(input) && waitsForPerson(ticket) && !wake
     if (!held) ticket.undelivered.push(input.id)
     this.repo.tickets.save(ticket)
     if (!liveTicket(ticket) || held) return
     const running = runningAssignment(ticket), latest = latestAssignment(ticket)
     if (running) this.options.executor.deliver(ticket, running)
-    else if (latest?.state === 'pending' && !waitsForPerson(ticket)) this.options.executor.start(ticket, latest)
+    else if (latest?.state === 'pending' && (wake || !waitsForPerson(ticket))) this.options.executor.start(ticket, latest)
   }
   /**
    * Resume an ended ticket under its unchanged Mandate when a person's message on one of its Threads waits for it: no Eval
@@ -420,9 +437,10 @@ export class Tickets extends EnginePart {
   /**
    * Tell a live parent Ticket what its child reported or how it ended, as a note Input its worker reads on its next turn and
    * as a worker-bot notice on the parent's own Thread, `[role] child title → result`, in the language of the parent's request.
-   * A child without a parent, or with an unknown or ended one, tells nobody; the result id is dated at `at`, so the report
-   * and the end it caused deliver one result. The last child to end adds a note asking the parent to report its own result,
-   * since it may now end.
+   * The note wakes the parent's worker, also while it waits on a person, so it continues from the child's result. A child
+   * without a parent, or with an unknown or ended one, tells nobody; the result id is dated at `at`, so the report and the
+   * end it caused deliver one result. The last child to end adds a note asking the parent to report its own result, since it
+   * may now end.
    */
   private childResult(child: Ticket, state: string, ended: boolean, at: string): void {
     const parentId = child.parentTicket
@@ -432,11 +450,11 @@ export class Tickets extends EnginePart {
     const summary = (latestReport(child)?.summary ?? '').replace(/\s+/g, ' ').trim()
     const event = ended ? `ended (${state})` : `reported ${state}`
     this.addInput(parent, { id: key('input', parentId, 'child', child.id, at), kind: 'note', at,
-      text: `Child ticket ${child.id} "${child.title}" ${event}${summary ? `: ${summary.slice(0, 600)}` : ''}` })
+      text: `Child ticket ${child.id} "${child.title}" ${event}${summary ? `: ${summary.slice(0, 600)}` : ''}` }, { wake: true })
     // The last child to settle releases the parent: it ends on its own next report, so its worker is told the tree is complete.
     if (ended && !this.openChildren(parentId).length) {
       this.addInput(parent, { id: key('input', parentId, 'children', child.id, at), kind: 'note', at,
-        text: `Every child Ticket of this Ticket ended; report the Ticket's own result with orchestrator_report.` })
+        text: `Every child Ticket of this Ticket ended; report the Ticket's own result with orchestrator_report.` }, { wake: true })
     }
     const origin = this.source(parent)
     const channel = (origin ? this.channelFor(origin) : undefined) ?? parent.channels[0]

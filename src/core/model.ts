@@ -17,6 +17,30 @@ export const MAX_TICKET_DEPTH = 3
  */
 export const childDepth = (parentTicket: string | undefined, parent: Pick<Ticket, 'depth'> | undefined): number =>
   parentTicket ? (parent?.depth ?? 0) + 1 : 0
+/** A Ticket's iteration budget: how many child-dispatch rounds its starting Trigger allows, and how many it started. */
+export interface TicketIteration { limit: number; rounds: number }
+const ITERATION_LIMIT = /(?:最多(?:迭代)?|at\s+most)\s*(\d+)\s*(?:轮|rounds?)/iu
+const BUDGET_AMOUNT = /(?:预算|budget)\s*[:：]?\s*([$￥¥]?\s*[0-9]+(?:\.[0-9]+)?\s*(?:美元|元|块|刀|tokens?|tok|k)?)/iu
+/**
+ * The deterministic iteration limit and budget a Trigger's text states: `最多迭代 N 轮` (or `最多 N 轮`) and `预算 X`, or the
+ * English `at most N rounds` and `budget X`. Each is read from its first match wherever it appears in the text, and absent
+ * when the text states neither.
+ */
+export function triggerIteration(text: string): { limit?: number; budget?: string } {
+  const limit = ITERATION_LIMIT.exec(text)?.[1]
+  const budget = BUDGET_AMOUNT.exec(text)?.[1]?.replace(/\s+/g, ' ').trim()
+  return { ...(limit === undefined ? {} : { limit: Number(limit) }), ...(budget ? { budget } : {}) }
+}
+/**
+ * The child-dispatch round a new child of `parent` starts: 1 for its first, the same one while a child it dispatched is still
+ * open (a parallel batch counts once), and the next once all of them ended. 0 when the Ticket has no iteration budget.
+ */
+export function dispatchRound(parent: Pick<Ticket, 'id' | 'iteration'>, children: readonly Pick<Ticket, 'parentTicket' | 'ended'>[]): number {
+  if (!parent.iteration) return 0
+  const own = children.filter(child => child.parentTicket === parent.id)
+  if (!own.length) return 1
+  return own.some(child => !child.ended) ? Math.max(1, parent.iteration.rounds) : parent.iteration.rounds + 1
+}
 /** Actor identity in the source's own vocabulary; Policy decides which actors may originate work on that Source. */
 export interface ActorRef { source: string; id: string }
 /** Thread identity; the rule that derives `id` from a native event belongs to the source. */
@@ -309,10 +333,17 @@ export interface Ticket {
    */
   depth?: number
   /**
-   * Placeholder for a Ticket tree's budget, its iterations and the child Tickets it may start. Recorded for later engine
-   * policy; this phase does not set or enforce it.
+   * The child-dispatch rounds this Ticket's starting Trigger allows (`最多迭代 N 轮`) and how many it started: a new round
+   * starts when it dispatches a child while none of its own children is open. A Ticket may not start a round past its limit,
+   * which Eval refuses with `iterationExceeded`. A child inherits its parent's limit and cannot raise it; Tickets recorded
+   * before iterations existed have none.
    */
-  budget?: { iterations?: number; children?: number }
+  iteration?: TicketIteration
+  /**
+   * Placeholder for a Ticket tree's budget: the `预算 X` amount its starting Trigger named, recorded for people and later
+   * engine policy, which nothing enforces in this phase. `iterations` and `children` are unused placeholders.
+   */
+  budget?: { amount?: string; iterations?: number; children?: number }
   /** How hard the main Session judged the request; recorded for later engine policy, which this phase does not gate. */
   difficulty?: TicketDifficulty
   mandate: Mandate
